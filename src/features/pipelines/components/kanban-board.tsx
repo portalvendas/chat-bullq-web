@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useMemo, useEffect } from 'react';
+import { useState, useMemo, useEffect, useRef } from 'react';
 import {
   DndContext,
   DragOverlay,
@@ -78,9 +78,13 @@ function rangeFor(preset: DatePreset): { from?: string; to?: string } {
 
 interface Props {
   pipelineId: string;
+  /** Card a abrir ao carregar (deep link ?card= vindo de notificação). */
+  openCardId?: string | null;
+  /** Chamado depois de abrir o card do deep link (a página limpa a URL). */
+  onOpenCardHandled?: () => void;
 }
 
-export function KanbanBoard({ pipelineId }: Props) {
+export function KanbanBoard({ pipelineId, openCardId, onOpenCardHandled }: Props) {
   const qc = useQueryClient();
   const [activeCard, setActiveCard] = useState<CardSummary | null>(null);
   // Edit dialog (existing card)
@@ -131,6 +135,28 @@ export function KanbanBoard({ pipelineId }: Props) {
       /* ignore */
     }
   };
+  // Deep link (?card=): abre o card na hora — do board, se ele estiver no
+  // período filtrado; senão busca o card direto (fora do filtro de data).
+  const handledCardRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!openCardId || !board || handledCardRef.current === openCardId) return;
+    handledCardRef.current = openCardId; // abre uma vez por deep link
+    const inBoard = Object.values(board.cards)
+      .flat()
+      .find((c) => c.id === openCardId);
+    const open = async () => {
+      try {
+        const card = inBoard ?? ((await pipelinesService.getCard(openCardId)) as unknown as CardSummary);
+        if (card) setEditingCard(card);
+      } catch {
+        toast.error('Não foi possível abrir o card da notificação.');
+      } finally {
+        onOpenCardHandled?.();
+      }
+    };
+    void open();
+  }, [openCardId, board, onOpenCardHandled]);
+
   // Cards exibidos: o filtro é só de VISUALIZAÇÃO — o arrastar continua
   // usando o board completo (cardIndex), então mover entre etapas não muda.
   const visibleCards = useMemo(() => {

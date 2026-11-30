@@ -68,7 +68,11 @@ function hrefFor(data?: Record<string, any>): string {
     return `/inbox?conversationId=${data.conversationId}`;
   }
   if (data.kind === 'lead_no_contact' || data.kind === 'card_no_contact') {
-    return data.pipelineId ? `/pipelines/${data.pipelineId}` : '/pipelines';
+    // Sem conversa: abre o funil JÁ com o card aberto (deep link ?card=).
+    if (!data.pipelineId) return '/pipelines';
+    return data.cardId
+      ? `/pipelines/${data.pipelineId}?card=${encodeURIComponent(data.cardId)}`
+      : `/pipelines/${data.pipelineId}`;
   }
   if (data.kind === 'funnel_audit') return '/funnel-audit?tab=alertas';
   if (data.kind === 'card_inactive') {
@@ -119,6 +123,14 @@ function prioritize(items: Notification[]): Notification[] {
     );
   });
 }
+
+/**
+ * Avisos que só saem quando RESOLVIDOS (contato feito, contato vinculado ou
+ * card fechado — o backend marca como lido sozinho). Clicar abre o lead, mas
+ * não tira o aviso de "Para resolver"; "Marcar todas" também não.
+ */
+const STICKY_KINDS = new Set(['lead_no_contact', 'card_no_contact']);
+const isSticky = (n: { data?: Record<string, any> }) => STICKY_KINDS.has(n.data?.kind);
 
 /** "Para resolver" = alerta acionável ainda não lido (fica fixo no topo). */
 const isPinned = (n: Notification) => RESOLVE_TYPES.has(n.type) && !n.isRead;
@@ -209,7 +221,7 @@ export function NotificationsBell() {
 
   const handleOpen = useCallback(
     (n: Notification) => {
-      if (!n.isRead) {
+      if (!n.isRead && !isSticky(n)) {
         notificationsSettingsService.markRead(n.id).catch(() => {});
         setUnread((c) => Math.max(0, c - 1));
         setItems((prev) =>
@@ -222,10 +234,15 @@ export function NotificationsBell() {
   );
 
   const markAll = useCallback(() => {
-    notificationsSettingsService.markAllRead().catch(() => {});
-    setUnread(0);
-    setItems((prev) => prev.map((it) => ({ ...it, isRead: true })));
-  }, []);
+    notificationsSettingsService
+      .markAllRead()
+      .catch(() => {})
+      .finally(() => queryClient.invalidateQueries({ queryKey: ['notifications'] }));
+    // Os avisos "só saem quando resolvidos" continuam não lidos.
+    const next = items.map((it) => (isSticky(it) ? it : { ...it, isRead: true }));
+    setItems(next);
+    setUnread(next.filter((it) => !it.isRead).length);
+  }, [items, queryClient]);
 
   return (
     <Dropdown>

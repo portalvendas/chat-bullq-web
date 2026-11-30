@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { useParams, useRouter } from 'next/navigation';
+import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import { useQuery } from '@tanstack/react-query';
 import { ArrowLeft, KanbanSquare, Settings } from 'lucide-react';
 import { pipelinesService } from '@/features/pipelines/services/pipelines.service';
@@ -13,6 +13,9 @@ export default function PipelineBoardPage() {
   const router = useRouter();
   const pipelineId = params?.id;
   const [stagesOpen, setStagesOpen] = useState(false);
+  // Deep link vindo de notificação: /pipelines/<id>?card=<cardId> abre o card.
+  const searchParams = useSearchParams();
+  const openCardId = searchParams?.get('card') ?? null;
 
   // Cabeçalho + stages vêm da LISTA de pipelines (leve: só metadados + stages),
   // não do board inteiro — senão a página carregava TODOS os cards do funil só
@@ -63,7 +66,11 @@ export default function PipelineBoardPage() {
         </button>
       </div>
       <div className="flex-1 overflow-hidden pt-3">
-        <KanbanBoard pipelineId={pipelineId} />
+        <KanbanBoard
+          pipelineId={pipelineId}
+          openCardId={openCardId}
+          onOpenCardHandled={() => router.replace(`/pipelines/${pipelineId}`)}
+        />
       </div>
 
       {pipeline && (
