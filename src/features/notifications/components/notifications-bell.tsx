@@ -26,6 +26,12 @@ interface IncomingNotification {
   body: string;
   data?: Record<string, any>;
   createdAt?: string;
+  /** Colapso ("só a última vale"): ids que esta notificação substitui. */
+  replaces?: string[];
+  /** Quantas das substituídas ainda estavam não lidas (não soma no contador). */
+  replacedUnread?: number;
+  /** Rajada (< 90 s da anterior): atualiza a lista sem beep/toast. */
+  silent?: boolean;
 }
 
 /** Beep curto via WebAudio — sem precisar de arquivo de áudio. */
@@ -61,6 +67,9 @@ function hrefFor(data?: Record<string, any>): string {
   if (data.conversationId) {
     return `/inbox?conversationId=${data.conversationId}`;
   }
+  if (data.kind === 'lead_no_contact' || data.kind === 'card_no_contact') {
+    return data.pipelineId ? `/pipelines/${data.pipelineId}` : '/pipelines';
+  }
   if (data.kind === 'funnel_audit') return '/funnel-audit?tab=alertas';
   if (data.kind === 'card_inactive') {
     return data.pipelineId ? `/pipelines/${data.pipelineId}` : '/pipelines';
@@ -89,7 +98,11 @@ const TYPE_PRIORITY: Record<string, number> = {
   MENTION: 2,
 };
 
-/** Ordena: não lidas primeiro, depois tipo prioritário, depois recência. */
+/** Alerta de lead sem contato: degrau 3h > 2h > 1h. */
+const levelOf = (n: Notification) =>
+  n.data?.kind === 'lead_no_contact' ? Number(n.data?.level) || 0 : 0;
+
+/** Ordena: não lidas primeiro, depois tipo prioritário, degrau, recência. */
 function prioritize(items: Notification[]): Notification[] {
   return [...items].sort((a, b) => {
     const ua = a.isRead ? 1 : 0;
@@ -98,10 +111,39 @@ function prioritize(items: Notification[]): Notification[] {
     const pa = TYPE_PRIORITY[a.type] ?? 5;
     const pb = TYPE_PRIORITY[b.type] ?? 5;
     if (pa !== pb) return pa - pb;
+    const la = levelOf(a);
+    const lb = levelOf(b);
+    if (la !== lb) return lb - la;
     return (
       new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
     );
   });
+}
+
+/** "Para resolver" = alerta acionável ainda não lido (fica fixo no topo). */
+const isPinned = (n: Notification) => RESOLVE_TYPES.has(n.type) && !n.isRead;
+
+/** Selo do alerta: degrau de lead sem contato (1h/2h/3h) ou "Resolver". */
+function ResolveBadge({ n }: { n: Notification }) {
+  const lvl = levelOf(n);
+  if (lvl > 0) {
+    const cls =
+      lvl >= 3
+        ? 'bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-400'
+        : lvl === 2
+          ? 'bg-orange-100 text-orange-700 dark:bg-orange-900/30 dark:text-orange-400'
+          : 'bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-400';
+    return (
+      <span className={`ml-auto shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${cls}`}>
+        {lvl}h sem contato
+      </span>
+    );
+  }
+  return (
+    <span className="ml-auto shrink-0 rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-amber-700 dark:bg-amber-900/30 dark:text-amber-400">
+      Resolver
+    </span>
+  );
 }
 
 export function NotificationsBell() {
@@ -128,9 +170,12 @@ export function NotificationsBell() {
   useEffect(() => {
     const socket = getSocket();
     const onNew = (n: IncomingNotification) => {
-      setUnread((c) => c + 1);
-      setItems((prev) => [
-        {
+      // Colapso: a nova substitui as anteriores da mesma conversa/card.
+      const replaced = new Set(n.replaces ?? []);
+      setUnread((c) => Math.max(0, c + 1 - (n.replacedUnread ?? 0)));
+      setItems((prev) => {
+        const rest = prev.filter((it) => !replaced.has(it.id));
+        const fresh: Notification = {
           id: n.id,
           type: n.type,
           title: n.title,
@@ -139,9 +184,14 @@ export function NotificationsBell() {
           isRead: false,
           readAt: null,
           createdAt: n.createdAt ?? new Date().toISOString(),
-        },
-        ...prev,
-      ].slice(0, 30));
+        };
+        // Alertas a resolver nunca saem por limite; o resto guarda os 30 últimos.
+        const pinned = rest.filter(isPinned);
+        const others = rest.filter((it) => !isPinned(it)).slice(0, 30);
+        return [fresh, ...pinned, ...others];
+      });
+      queryClient.invalidateQueries({ queryKey: ['notifications'] });
+      if (n.silent) return; // rajada da mesma conversa: só atualiza a lista
       playBeep();
       toast(n.title, {
         description: n.body,
@@ -150,8 +200,6 @@ export function NotificationsBell() {
           onClick: () => router.push(hrefFor(n.data)),
         },
       });
-      // Mantém a query de contagem em sincronia com o resto do app.
-      queryClient.invalidateQueries({ queryKey: ['notifications'] });
     };
     socket.on('notification:new', onNew);
     return () => {
@@ -193,7 +241,7 @@ export function NotificationsBell() {
         )}
       </DropdownButton>
 
-      <DropdownMenu anchor="bottom end" className="w-80 max-w-[92vw]">
+      <DropdownMenu anchor="bottom end" className="w-96 max-w-[92vw]">
         <div className="flex items-center justify-between px-2.5 py-1.5">
           <span className="text-sm font-semibold text-zinc-950 dark:text-white">
             Notificações
@@ -215,10 +263,12 @@ export function NotificationsBell() {
             Nenhuma notificação
           </div>
         ) : (
-          prioritize(items)
-            .slice(0, 15)
-            .map((n) => {
-              const resolver = RESOLVE_TYPES.has(n.type) && !n.isRead;
+          (() => {
+            const sorted = prioritize(items);
+            const pinned = sorted.filter(isPinned);
+            const others = sorted.filter((n) => !isPinned(n)).slice(0, 15);
+            const row = (n: Notification) => {
+              const resolver = isPinned(n);
               return (
                 <DropdownItem
                   key={n.id}
@@ -234,18 +284,38 @@ export function NotificationsBell() {
                       />
                     )}
                     <span className="truncate text-sm font-medium">{n.title}</span>
-                    {resolver && (
-                      <span className="ml-auto shrink-0 rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-amber-700 dark:bg-amber-900/30 dark:text-amber-400">
-                        Resolver
-                      </span>
-                    )}
+                    {resolver && <ResolveBadge n={n} />}
                   </div>
                   <span className="line-clamp-2 w-full text-xs text-zinc-500 dark:text-zinc-400">
                     {n.body}
                   </span>
                 </DropdownItem>
               );
-            })
+            };
+            return (
+              <div className="max-h-[70vh] overflow-y-auto">
+                {pinned.length > 0 && (
+                  <>
+                    <div className="px-2.5 pb-1 pt-1.5 text-[10px] font-semibold uppercase tracking-wide text-amber-600 dark:text-amber-400">
+                      Para resolver · {pinned.length}
+                    </div>
+                    {pinned.map(row)}
+                    {others.length > 0 && <DropdownDivider />}
+                  </>
+                )}
+                {others.length > 0 && (
+                  <>
+                    {pinned.length > 0 && (
+                      <div className="px-2.5 pb-1 pt-1.5 text-[10px] font-semibold uppercase tracking-wide text-zinc-400">
+                        Recentes
+                      </div>
+                    )}
+                    {others.map(row)}
+                  </>
+                )}
+              </div>
+            );
+          })()
         )}
       </DropdownMenu>
     </Dropdown>
