@@ -47,6 +47,8 @@ export default function IntegracoesPage() {
   const qc = useQueryClient();
   const params = useSearchParams();
   const [newLabel, setNewLabel] = useState('');
+  const [newClientId, setNewClientId] = useState('');
+  const [newClientSecret, setNewClientSecret] = useState('');
   const [adding, setAdding] = useState(false);
 
   const { data: status, isLoading } = useQuery({
@@ -69,6 +71,12 @@ export default function IntegracoesPage() {
         { duration: 10000 },
       );
       refresh();
+    } else if (t === 'wrong_account') {
+      toast.error(
+        'Você entrou com OUTRA conta do Tiny ao reconectar. A conexão anterior foi mantida. Para outra empresa, use "Conectar outra empresa".',
+        { duration: 12000 },
+      );
+      refresh();
     } else if (t === 'error') {
       toast.error('Falha ao conectar o Tiny — tente novamente');
     }
@@ -76,7 +84,8 @@ export default function IntegracoesPage() {
   }, [params]);
 
   const connect = useMutation({
-    mutationFn: (opts?: { integrationId?: string; label?: string }) => tinyService.startOAuth(opts),
+    mutationFn: (opts?: { integrationId?: string; label?: string; clientId?: string; clientSecret?: string }) =>
+      tinyService.startOAuth(opts),
     onSuccess: ({ url }) => {
       window.location.href = url;
     },
@@ -127,7 +136,13 @@ export default function IntegracoesPage() {
       toast.error('Informe o nome da empresa');
       return;
     }
-    connect.mutate({ label });
+    const clientId = newClientId.trim();
+    const clientSecret = newClientSecret.trim();
+    if (!!clientId !== !!clientSecret) {
+      toast.error('Preencha o Client ID e o Client Secret juntos (ou deixe os dois vazios)');
+      return;
+    }
+    connect.mutate({ label, ...(clientId ? { clientId, clientSecret } : {}) });
   };
 
   return (
@@ -173,6 +188,9 @@ export default function IntegracoesPage() {
                 account={a}
                 busy={connect.isPending || syncAll.isPending || disconnect.isPending || rename.isPending || remove.isPending}
                 onReconnect={() => connect.mutate({ integrationId: a.id })}
+                onReconnectWithApp={(clientId, clientSecret) =>
+                  connect.mutate({ integrationId: a.id, clientId, clientSecret })
+                }
                 onSync={() => syncAll.mutate(a.id)}
                 onDisconnect={() => {
                   if (confirm(`Desconectar "${a.label}"? Os pedidos já importados continuam no CRM.`)) {
@@ -209,6 +227,35 @@ export default function IntegracoesPage() {
                     Conectar no Tiny
                   </button>
                 </div>
+                {accounts.length > 0 && (
+                  <div className="mt-3 grid gap-2 sm:grid-cols-2">
+                    <div>
+                      <label className="text-xs font-medium text-zinc-700 dark:text-zinc-300">Client ID do aplicativo</label>
+                      <input
+                        value={newClientId}
+                        onChange={(e) => setNewClientId(e.target.value)}
+                        placeholder="tiny-api-…"
+                        autoComplete="off"
+                        className="mt-1 w-full rounded-md border border-zinc-200 bg-white px-2.5 py-1.5 text-sm dark:border-zinc-700 dark:bg-zinc-900"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-xs font-medium text-zinc-700 dark:text-zinc-300">Client Secret do aplicativo</label>
+                      <input
+                        type="password"
+                        value={newClientSecret}
+                        onChange={(e) => setNewClientSecret(e.target.value)}
+                        autoComplete="new-password"
+                        className="mt-1 w-full rounded-md border border-zinc-200 bg-white px-2.5 py-1.5 text-sm dark:border-zinc-700 dark:bg-zinc-900"
+                      />
+                    </div>
+                    <p className="text-[11px] text-zinc-500 sm:col-span-2">
+                      Os aplicativos do Tiny são privados por conta: crie um aplicativo no Tiny DESTA empresa
+                      (Configurações › Aplicativos) com a URL de redirecionamento do Kortia e cole aqui o Client
+                      ID e o Client Secret. O secret fica guardado cifrado.
+                    </p>
+                  </div>
+                )}
                 <p className="mt-2 text-[11px] text-zinc-500">
                   Antes de conectar outra empresa, saia do Tiny (ou use uma janela anônima) e entre com o
                   usuário da conta dessa empresa. Se o navegador estiver logado na conta já conectada, o
@@ -233,6 +280,7 @@ export default function IntegracoesPage() {
 function AccountRow({
   account: a,
   busy,
+  onReconnectWithApp,
   onReconnect,
   onSync,
   onDisconnect,
@@ -241,6 +289,7 @@ function AccountRow({
 }: {
   account: TinyAccount;
   busy: boolean;
+  onReconnectWithApp: (clientId: string, clientSecret: string) => void;
   onReconnect: () => void;
   onSync: () => void;
   onDisconnect: () => void;
@@ -249,6 +298,9 @@ function AccountRow({
 }) {
   const [editing, setEditing] = useState(false);
   const [label, setLabel] = useState(a.label);
+  const [appOpen, setAppOpen] = useState(false);
+  const [cid, setCid] = useState('');
+  const [csec, setCsec] = useState('');
   const ok = a.connected;
   return (
     <div className="rounded-md border border-zinc-200 p-3 dark:border-zinc-800">
@@ -292,7 +344,37 @@ function AccountRow({
               {a.documents} pedidos/propostas importados · último sync {fmt(a.lastPedidosSyncAt)}
             </div>
             {a.lastError && <div className="text-red-500">Último erro: {a.lastError}</div>}
+            {a.ownApp && <div>Usa o aplicativo próprio do Tiny desta empresa.</div>}
+            <button onClick={() => setAppOpen((v) => !v)} className="text-primary underline-offset-2 hover:underline">
+              {a.ownApp ? 'Trocar aplicativo do Tiny' : 'Usar aplicativo próprio do Tiny desta empresa'}
+            </button>
           </div>
+          {appOpen && (
+            <div className="mt-2 grid gap-2 sm:grid-cols-[1fr_1fr_auto]">
+              <input
+                value={cid}
+                onChange={(e) => setCid(e.target.value)}
+                placeholder="Client ID"
+                autoComplete="off"
+                className="rounded-md border border-zinc-200 bg-white px-2.5 py-1.5 text-sm dark:border-zinc-700 dark:bg-zinc-900"
+              />
+              <input
+                type="password"
+                value={csec}
+                onChange={(e) => setCsec(e.target.value)}
+                placeholder="Client Secret"
+                autoComplete="new-password"
+                className="rounded-md border border-zinc-200 bg-white px-2.5 py-1.5 text-sm dark:border-zinc-700 dark:bg-zinc-900"
+              />
+              <button
+                disabled={busy || !cid.trim() || !csec.trim()}
+                onClick={() => onReconnectWithApp(cid.trim(), csec.trim())}
+                className={btnGhost}
+              >
+                <Plug className="h-3.5 w-3.5" /> Salvar e autorizar
+              </button>
+            </div>
+          )}
         </div>
         <div className="flex flex-wrap gap-1.5">
           {ok ? (

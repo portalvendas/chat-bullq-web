@@ -11,6 +11,8 @@ export interface TinyAccount {
   lastOrcamentosSyncAt: string | null;
   lastError: string | null;
   documents: number;
+  /** Usa o aplicativo próprio do Tiny desta empresa. */
+  ownApp?: boolean;
 }
 
 export interface TinyStatus {
@@ -306,7 +308,17 @@ export const tinyService = {
    * OAuth do Tiny. `integrationId` reconecta uma conta; `label` (sem id) conecta
    * uma NOVA conta (outra empresa). Sem nada: reconecta a conta principal.
    */
-  async startOAuth(opts?: { integrationId?: string; label?: string }): Promise<{ url: string }> {
+  async startOAuth(opts?: {
+    integrationId?: string;
+    label?: string;
+    clientId?: string;
+    clientSecret?: string;
+  }): Promise<{ url: string }> {
+    // App próprio da empresa: credenciais vão no CORPO (POST), nunca na URL.
+    if (opts?.clientId || opts?.clientSecret) {
+      const { data } = await api.post('/tiny/oauth/start', opts);
+      return unwrap<{ url: string }>(data);
+    }
     const { data } = await api.get('/tiny/oauth/start', {
       params: {
         ...(opts?.integrationId ? { integrationId: opts.integrationId } : {}),
