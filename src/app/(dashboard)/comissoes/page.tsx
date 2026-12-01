@@ -143,7 +143,7 @@ function Comissoes() {
               <BadgeDollarSign className="h-6 w-6 text-primary" /> Comissões
             </h1>
             <p className="mt-1 text-sm text-zinc-500">
-              Base = Produtos (valor líquido) − Frete dos pedidos de venda direta do Tiny. Visível apenas para o dono da conta.
+              Base = Valor vendido − Frete dos pedidos de venda direta do Tiny. Visível apenas para o dono da conta.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -180,7 +180,7 @@ function Comissoes() {
             <Kpi
               label="Base da comissão"
               value={brl(rep.totais.vendas)}
-              hint={`Produtos ${brl(rep.totais.produtos)} − frete ${brl(rep.totais.frete)}`}
+              hint={`Vendido ${brl(rep.totais.bruto)} − frete ${brl(rep.totais.frete)}`}
             />
             <Kpi label="Comissões do mês" value={brl(rep.totais.comissao)} strong />
             <Kpi
@@ -219,9 +219,9 @@ function Comissoes() {
                   <tr>
                     <th className="px-4 py-2 font-medium">Vendedor</th>
                     <th className="px-2 py-2 text-right font-medium">Pedidos</th>
-                    <th className="px-2 py-2 text-right font-medium">Produtos líq.</th>
+                    <th className="px-2 py-2 text-right font-medium">Vendido</th>
                     <th className="px-2 py-2 text-right font-medium">Frete</th>
-                    <th className="px-2 py-2 text-right font-medium" title="Produtos (valor líquido) − Frete">Base</th>
+                    <th className="px-2 py-2 text-right font-medium" title="Valor vendido − Frete">Base</th>
                     <th className="px-2 py-2 text-right font-medium">Meta do mês</th>
                     <th className="px-2 py-2 font-medium">Atingimento</th>
                     <th className="px-2 py-2 text-right font-medium">Fixo</th>
@@ -338,7 +338,7 @@ function ReportRow({
         {r.fretePendente > 0 && <div className="text-[11px] text-amber-600">{r.fretePendente} a apurar no Tiny</div>}
       </td>
       <td className="px-2 py-2.5 text-right tabular-nums">{r.pedidos}</td>
-      <td className="px-2 py-2.5 text-right tabular-nums">{brl(r.produtos)}</td>
+      <td className="px-2 py-2.5 text-right tabular-nums">{brl(r.bruto)}</td>
       <td className="px-2 py-2.5 text-right tabular-nums text-zinc-500">{brl(r.frete)}</td>
       <td className="px-2 py-2.5 text-right font-medium tabular-nums">{brl(r.vendas)}</td>
       <td className="px-2 py-2.5 text-right">
