@@ -1,5 +1,18 @@
 import { api } from '@/lib/api';
 
+/** Uma conta do Tiny conectada (uma por empresa/ERP). */
+export interface TinyAccount {
+  id: string;
+  label: string;
+  accountName: string | null;
+  status: string;
+  connected: boolean;
+  lastPedidosSyncAt: string | null;
+  lastOrcamentosSyncAt: string | null;
+  lastError: string | null;
+  documents: number;
+}
+
 export interface TinyStatus {
   connected: boolean;
   status?: string;
@@ -7,6 +20,8 @@ export interface TinyStatus {
   lastPedidosSyncAt?: string | null;
   lastOrcamentosSyncAt?: string | null;
   lastError?: string | null;
+  /** Todas as contas do Tiny da organização. */
+  accounts?: TinyAccount[];
 }
 
 export interface TinyDocument {
@@ -152,6 +167,9 @@ export interface TinyOrderRow {
   id: string;
   kind: 'PEDIDO' | 'ORCAMENTO';
   tinyId: string;
+  /** Conta do Tiny (empresa) de onde veio. */
+  integrationId?: string;
+  empresa?: string;
   numero: string | null;
   situacao: string | null;
   data: string | null;
@@ -284,27 +302,52 @@ export const tinyService = {
     const { data } = await api.get('/tiny/status');
     return unwrap<TinyStatus>(data);
   },
-  async startOAuth(): Promise<{ url: string }> {
-    const { data } = await api.get('/tiny/oauth/start');
+  /**
+   * OAuth do Tiny. `integrationId` reconecta uma conta; `label` (sem id) conecta
+   * uma NOVA conta (outra empresa). Sem nada: reconecta a conta principal.
+   */
+  async startOAuth(opts?: { integrationId?: string; label?: string }): Promise<{ url: string }> {
+    const { data } = await api.get('/tiny/oauth/start', {
+      params: {
+        ...(opts?.integrationId ? { integrationId: opts.integrationId } : {}),
+        ...(opts?.label ? { label: opts.label } : {}),
+      },
+    });
     return unwrap<{ url: string }>(data);
   },
-  async sync(): Promise<{ pedidos: number; orcamentos: number }> {
-    const { data } = await api.post('/tiny/sync', {});
+  async accounts(): Promise<TinyAccount[]> {
+    const { data } = await api.get('/tiny/accounts');
+    return unwrap<TinyAccount[]>(data) ?? [];
+  },
+  async renameAccount(integrationId: string, label: string): Promise<void> {
+    await api.patch(`/tiny/accounts/${integrationId}`, { label });
+  },
+  async removeAccount(integrationId: string): Promise<void> {
+    await api.delete(`/tiny/accounts/${integrationId}`);
+  },
+  async sync(integrationId?: string): Promise<{ pedidos: number; orcamentos: number; errors?: string[] }> {
+    const { data } = await api.post('/tiny/sync', {}, { params: integrationId ? { integrationId } : {} });
     return unwrap(data);
   },
-  async disconnect(): Promise<void> {
-    await api.delete('/tiny/connection');
+  async disconnect(integrationId?: string): Promise<void> {
+    await api.delete('/tiny/connection', { params: integrationId ? { integrationId } : {} });
   },
   async documentsForContact(contactId: string): Promise<TinyLeadDocuments> {
     const { data } = await api.get('/tiny/documents', { params: { contactId } });
     return unwrap<TinyLeadDocuments>(data) ?? { pedidos: [], orcamentos: [] };
   },
-  async summary(period: TinyPeriod = {}, vendedor?: string, channels?: string[]): Promise<TinySummary> {
+  async summary(
+    period: TinyPeriod = {},
+    vendedor?: string,
+    channels?: string[],
+    empresas?: string[],
+  ): Promise<TinySummary> {
     const { data } = await api.get('/tiny/summary', {
       params: {
         ...period,
         ...(vendedor ? { vendedor } : {}),
         ...(channels?.length ? { channel: channels.join(',') } : {}),
+        ...(empresas?.length ? { empresa: empresas.join(',') } : {}),
       },
     });
     return unwrap<TinySummary>(data);
@@ -410,6 +453,7 @@ export const tinyService = {
     vendedor?: string,
     comprovante?: string,
     channels?: string[],
+    empresas?: string[],
   ): Promise<TinyOrdersPage> {
     const { data } = await api.get('/tiny/orders', {
       params: {
@@ -420,6 +464,7 @@ export const tinyService = {
         ...(vendedor ? { vendedor } : {}),
         ...(comprovante ? { comprovante } : {}),
         ...(channels?.length ? { channel: channels.join(',') } : {}),
+        ...(empresas?.length ? { empresa: empresas.join(',') } : {}),
       },
     });
     return unwrap<TinyOrdersPage>(data);

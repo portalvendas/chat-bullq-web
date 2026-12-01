@@ -415,9 +415,12 @@ function LeadLinker({
 function OrderRow({
   row,
   vendorOptions,
+  showEmpresa = false,
 }: {
   row: TinyOrderRow;
   vendorOptions?: TinyVendors;
+  /** Mostra o selo da empresa (só quando há mais de uma conta do Tiny). */
+  showEmpresa?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [linking, setLinking] = useState(false);
@@ -476,6 +479,14 @@ function OrderRow({
         </td>
         <td className="py-2 pr-3 font-medium text-zinc-800 dark:text-zinc-200">
           #{row.numero ?? row.tinyId}
+          {showEmpresa && row.empresa && (
+            <span
+              title="Empresa (conta do Tiny) do documento"
+              className="mt-0.5 block w-fit rounded bg-zinc-100 px-1.5 py-0.5 text-[10px] font-medium text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300"
+            >
+              {row.empresa}
+            </span>
+          )}
         </td>
         <td className="py-2 pr-3">
           <div className="flex flex-col items-start gap-1">
@@ -1070,6 +1081,8 @@ export default function TinyOrdersPage({
   const [customTo, setCustomTo] = useState('');
   const [vendedor, setVendedor] = useState(''); // '' = todos; '__sem__' = sem vendedor
   const [channels, setChannels] = useState<string[]>([]); // [] = todos os canais (origem)
+  const [empresa, setEmpresa] = useState(''); // '' = todas as empresas (contas do Tiny)
+  const empresas = empresa ? [empresa] : [];
   const [comprovante, setComprovante] = useState(''); // '' = todos; sem|parcial|confere|excedente
   const [leadsOpen, setLeadsOpen] = useState(false); // modal "leads sem resposta"
   const [unassignedOpen, setUnassignedOpen] = useState(false); // modal "leads sem vendedor"
@@ -1087,8 +1100,8 @@ export default function TinyOrdersPage({
   // período. Keyar por range.from/range.to deixa esta aba consistente com
   // Atendimento/Comercial/Custos. `placeholderData` evita flicker na troca.
   const { data: summary } = useQuery({
-    queryKey: ['tiny-summary', range.from, range.to, vendedor, channels],
-    queryFn: () => tinyService.summary(range, vendedor || undefined, channels),
+    queryKey: ['tiny-summary', range.from, range.to, vendedor, channels, empresa],
+    queryFn: () => tinyService.summary(range, vendedor || undefined, channels, empresas),
     staleTime: 60_000,
     placeholderData: (prev) => prev,
   });
@@ -1105,6 +1118,13 @@ export default function TinyOrdersPage({
     queryFn: () => tinyService.leadChannels(),
     staleTime: 300_000,
   });
+  // Empresas = contas do Tiny conectadas (o filtro só aparece com 2 ou mais).
+  const { data: tinyAccounts } = useQuery({
+    queryKey: ['tiny-accounts'],
+    queryFn: () => tinyService.accounts(),
+    staleTime: 300_000,
+  });
+  const empresaOptions = (tinyAccounts ?? []).filter((a) => a.documents > 0 || a.connected);
 
   // Filtro de comprovante só se aplica a Pedidos.
   const comprovanteFiltro = tab === 'PEDIDO' ? comprovante : '';
@@ -1118,6 +1138,7 @@ export default function TinyOrdersPage({
       vendedor,
       comprovanteFiltro,
       channels,
+      empresa,
     ],
     queryFn: () =>
       tinyService.orders(
@@ -1128,6 +1149,7 @@ export default function TinyOrdersPage({
         vendedor || undefined,
         comprovanteFiltro || undefined,
         channels,
+        empresas,
       ),
     staleTime: 30_000,
     placeholderData: (prev) => prev,
@@ -1241,6 +1263,24 @@ export default function TinyOrdersPage({
             ))}
             {vendorOptions?.hasSemVendedor && <option value="__sem__">Sem vendedor</option>}
           </select>
+          {empresaOptions.length > 1 && (
+            <select
+              value={empresa}
+              onChange={(e) => {
+                setEmpresa(e.target.value);
+                setPage(1);
+              }}
+              title="Filtrar por empresa (conta do Tiny)"
+              className="rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs font-medium text-zinc-700 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-200"
+            >
+              <option value="">Todas as empresas</option>
+              {empresaOptions.map((a) => (
+                <option key={a.id} value={a.id}>
+                  {a.label}
+                </option>
+              ))}
+            </select>
+          )}
           <ChannelMultiSelect
             options={channelOptions ?? []}
             value={channels}
@@ -1617,7 +1657,7 @@ export default function TinyOrdersPage({
               </thead>
               <tbody>
                 {rows.map((row) => (
-                  <OrderRow key={row.id} row={row} vendorOptions={vendorOptions} />
+                  <OrderRow key={row.id} row={row} vendorOptions={vendorOptions} showEmpresa={empresaOptions.length > 1} />
                 ))}
               </tbody>
             </table>
