@@ -16,6 +16,7 @@ import {
   AlertTriangle,
   CalendarCheck,
   CheckCircle2,
+  Eye,
   FileArchive,
   FileCode2,
   Link2,
@@ -38,6 +39,7 @@ import {
   type OrderOption,
   type UploadReport,
 } from '@/features/fiscal-close/services/fiscal-close.service';
+import { InvoiceViewer } from '@/features/fiscal-close/components/invoice-viewer';
 
 const brl = (v: number | null | undefined) =>
   (v ?? 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
@@ -101,6 +103,8 @@ function Fechamento() {
   const [pedFilter, setPedFilter] = useState<PedidoStatus | 'todos'>('todos');
   const [report, setReport] = useState<UploadReport | null>(null);
   const [linking, setLinking] = useState<FiscalInvoiceRow | null>(null);
+  /** Nota aberta no visualizador (id). */
+  const [viewing, setViewing] = useState<string | null>(null);
   const [cfgOpen, setCfgOpen] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
 
@@ -365,6 +369,7 @@ function Fechamento() {
                 <MonthOrdersTable
                   rows={pedidosFiltrados}
                   month={data.month}
+                  onView={setViewing}
                   onNote={(p) => {
                     const nota = window.prompt('Observação para este pedido:', p.nota ?? '');
                     if (nota !== null) reviewOrder.mutate({ id: p.pedidoId, nota });
@@ -392,6 +397,7 @@ function Fechamento() {
                 onLink={setLinking}
                 onReview={(id, acao, nota) => review.mutate({ id, acao, nota })}
                 onXml={downloadXml}
+                onView={setViewing}
               />
             )}
             {tab === 'notas' && (
@@ -402,6 +408,7 @@ function Fechamento() {
                 onLink={setLinking}
                 onReview={(id, acao, nota) => review.mutate({ id, acao, nota })}
                 onXml={downloadXml}
+                onView={setViewing}
               />
             )}
             {tab === 'semNota' && (
@@ -480,6 +487,15 @@ function Fechamento() {
         ) : null}
       </div>
 
+      {viewing && (
+        <InvoiceViewer
+          invoiceId={viewing}
+          onClose={() => setViewing(null)}
+          onLink={setLinking}
+          onXml={downloadXml}
+        />
+      )}
+
       {linking && (
         <LinkDialog
           invoice={linking}
@@ -551,6 +567,7 @@ function InvoiceTable({
   onLink,
   onReview,
   onXml,
+  onView,
 }: {
   rows: FiscalInvoiceRow[];
   /** Mês exibido (AAAA-MM): marca notas de pedidos de outro mês. */
@@ -559,6 +576,7 @@ function InvoiceTable({
   onLink: (r: FiscalInvoiceRow) => void;
   onReview: (id: string, acao: 'confirmar' | 'ignorar' | 'reabrir', nota?: string | null) => void;
   onXml: (id: string, numero: string | null) => void;
+  onView: (id: string) => void;
 }) {
   return (
     <table className="w-full min-w-[980px] text-sm">
@@ -584,7 +602,13 @@ function InvoiceTable({
         {rows.map((n) => (
           <tr key={n.id} className="border-t border-zinc-100 align-top dark:border-zinc-800">
             <td className="px-4 py-2.5">
-              <div className="font-medium text-zinc-800 dark:text-zinc-100">NF {n.numero ?? '—'}</div>
+              <button
+                className="font-medium text-zinc-800 underline-offset-2 hover:text-primary hover:underline dark:text-zinc-100"
+                onClick={() => onView(n.id)}
+                title="Ver a nota"
+              >
+                NF {n.numero ?? '—'}
+              </button>
               <div className="text-[11px] text-zinc-400">{dia(n.emissao)}</div>
               <span className={`mt-1 inline-block rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${STATUS[n.status].cls}`}>
                 {STATUS[n.status].label}
@@ -624,6 +648,9 @@ function InvoiceTable({
             </td>
             <td className="px-4 py-2.5 text-right">
               <div className="flex flex-wrap justify-end gap-1.5">
+                <button className={btnGhost} onClick={() => onView(n.id)}>
+                  <Eye className="h-3.5 w-3.5" /> Ver nota
+                </button>
                 {n.status !== 'ignorada' && (
                   <button className={btnGhost} onClick={() => onLink(n)}>
                     <Link2 className="h-3.5 w-3.5" /> {n.pedido ? 'Trocar pedido' : 'Vincular'}
@@ -797,11 +824,13 @@ function ConfigPanel({ startDate, staleDays, onSaved }: { startDate: string; sta
 function MonthOrdersTable({
   rows,
   month,
+  onView,
   onNote,
   onNoInvoice,
 }: {
   rows: MonthOrder[];
   month: string;
+  onView: (invoiceId: string) => void;
   onNote: (p: MonthOrder) => void;
   onNoInvoice: (p: MonthOrder, value: boolean) => void;
 }) {
@@ -863,7 +892,14 @@ function MonthOrdersTable({
               ) : (
                 p.notas.map((n) => (
                   <div key={n.id} className="whitespace-nowrap">
-                    NF {n.numero ?? '—'} · {dia(n.emissao)} · {brl(n.valor)}
+                    <button
+                      className="inline-flex items-center gap-1 font-medium text-zinc-700 underline-offset-2 hover:text-primary hover:underline dark:text-zinc-200"
+                      onClick={() => onView(n.id)}
+                      title="Ver a nota"
+                    >
+                      <Eye className="h-3.5 w-3.5" /> NF {n.numero ?? '—'}
+                    </button>{' '}
+                    · {dia(n.emissao)} · {brl(n.valor)}
                     {n.outroMes && (
                       <span className="ml-1 rounded bg-sky-50 px-1 text-[10px] text-sky-700 dark:bg-sky-500/10 dark:text-sky-400">
                         emitida em outro mês

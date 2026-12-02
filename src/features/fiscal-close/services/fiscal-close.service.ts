@@ -115,6 +115,103 @@ export interface OrderOption {
   empresa: string | null;
 }
 
+export interface NfeParty {
+  nome: string | null;
+  fantasia: string | null;
+  doc: string | null;
+  ie: string | null;
+  endereco: string | null;
+  telefone: string | null;
+  email: string | null;
+}
+
+export interface NfeDetailItem {
+  n: number;
+  codigo: string | null;
+  descricao: string | null;
+  ncm: string | null;
+  cfop: string | null;
+  unidade: string | null;
+  quantidade: number | null;
+  valorUnitario: number | null;
+  valor: number | null;
+  desconto: number | null;
+  ipi: number | null;
+  icms: number | null;
+  infAdProd: string | null;
+}
+
+/** Conteúdo do XML da NF-e (relido no servidor ao abrir a nota). */
+export interface NfeDetail {
+  chave: string | null;
+  numero: string | null;
+  serie: string | null;
+  modelo: string | null;
+  emissao: string | null;
+  saida: string | null;
+  natOp: string | null;
+  tipo: 'entrada' | 'saida' | null;
+  emitente: NfeParty;
+  destinatario: NfeParty;
+  itens: NfeDetailItem[];
+  totais: {
+    produtos: number | null;
+    frete: number | null;
+    seguro: number | null;
+    desconto: number | null;
+    outros: number | null;
+    ipi: number | null;
+    icms: number | null;
+    icmsSt: number | null;
+    total: number | null;
+  };
+  transporte: {
+    modalidade: string | null;
+    transportadora: string | null;
+    doc: string | null;
+    volumes: number | null;
+    especie: string | null;
+    pesoBruto: number | null;
+    pesoLiquido: number | null;
+  };
+  duplicatas: Array<{ numero: string | null; vencimento: string | null; valor: number | null }>;
+  pagamentos: Array<{ forma: string; valor: number | null }>;
+  infCpl: string | null;
+  infAdFisco: string | null;
+  protocolo: { numero: string | null; data: string | null; status: string | null; motivo: string | null } | null;
+}
+
+/** Nota aberta para conferência: linha da listagem + XML + conferência com o pedido. */
+export interface FiscalInvoiceDetail extends Omit<FiscalInvoiceRow, 'pedido'> {
+  chave: string;
+  statusSefaz: string | null;
+  arquivo: string | null;
+  enviadaEm: string;
+  validadaEm: string | null;
+  refs: Array<{ numero: string; nome: string | null; transportadora: string | null; fonte: string }>;
+  pedido: {
+    id: string;
+    numero: string | null;
+    cliente: string | null;
+    valor: number;
+    data: string | null;
+    situacao: string | null;
+    vendedor: string | null;
+    empresa: string | null;
+  } | null;
+  conferencia: {
+    venda: number;
+    custo: number;
+    margem: number;
+    margemPct: number | null;
+    /** O nome escrito na nota confere com o cliente do pedido? null = sem dado. */
+    nomeConfere: boolean | null;
+    notasDoPedido: Array<{ id: string; numero: string | null; emissao: string | null; valor: number; atual: boolean }>;
+  } | null;
+  nfe: NfeDetail | null;
+  erroLeitura: string | null;
+}
+
 /** Fechamento de faturas (SÓ o dono da conta — a API recusa os demais). */
 export const fiscalCloseService = {
   async overview(month: string, pendencias: 'mes' | 'todas' = 'mes'): Promise<FiscalOverview> {
@@ -145,6 +242,10 @@ export const fiscalCloseService = {
   },
   async updateConfig(body: { startDate?: string; staleDays?: number }): Promise<{ startDate: string; staleDays: number }> {
     const { data } = await api.put('/fiscal-close/config', body);
+    return unwrap(data);
+  },
+  async invoice(invoiceId: string): Promise<FiscalInvoiceDetail> {
+    const { data } = await api.get(`/fiscal-close/invoices/${invoiceId}`);
     return unwrap(data);
   },
   async downloadXml(invoiceId: string): Promise<Blob> {
