@@ -1,0 +1,735 @@
+'use client';
+
+/**
+ * Fechamento de faturas — EXCLUSIVO DO DONO DA CONTA (a API recusa os demais).
+ *
+ * Sobe um ZIP com os XMLs das notas do fornecedor (fábrica); cada nota é
+ * vinculada ao pedido do CRM citado na observação ("HELENA 11914 BRASPRESS").
+ * Listas de trabalho: notas sem vínculo/divergentes (com a observação do que
+ * conferir) e pedidos de venda com N+ dias sem nota. Pedidos com nota mostram
+ * venda × custo da nota × margem.
+ */
+import { useRef, useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { toast } from 'sonner';
+import {
+  AlertTriangle,
+  CheckCircle2,
+  FileArchive,
+  FileCode2,
+  Link2,
+  Loader2,
+  Receipt,
+  RotateCcw,
+  Search,
+  Settings2,
+  ShieldAlert,
+  Upload,
+  X,
+} from 'lucide-react';
+import { useAuthStore } from '@/stores/auth-store';
+import {
+  fiscalCloseService,
+  type FiscalInvoiceRow,
+  type InvoiceStatus,
+  type OrderOption,
+  type UploadReport,
+} from '@/features/fiscal-close/services/fiscal-close.service';
+
+const brl = (v: number | null | undefined) =>
+  (v ?? 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+const dia = (v: string | null | undefined) =>
+  v ? new Date(v).toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' }) : '—';
+
+function currentMonth(): string {
+  const d = new Date(new Date().toLocaleString('en-US', { timeZone: 'America/Sao_Paulo' }));
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+}
+
+const STATUS: Record<InvoiceStatus, { label: string; cls: string }> = {
+  vinculada: { label: 'Vinculada', cls: 'bg-emerald-50 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-400' },
+  divergente: { label: 'Conferir', cls: 'bg-amber-50 text-amber-700 dark:bg-amber-500/10 dark:text-amber-400' },
+  sem_vinculo: { label: 'Sem vínculo', cls: 'bg-red-50 text-red-700 dark:bg-red-500/10 dark:text-red-400' },
+  ignorada: { label: 'Ignorada', cls: 'bg-zinc-100 text-zinc-500 dark:bg-zinc-800 dark:text-zinc-400' },
+};
+
+type Tab = 'validar' | 'semNota' | 'margem' | 'notas';
+
+export default function FechamentoFaturasPage() {
+  const { organizations, activeOrgId } = useAuthStore();
+  const role = organizations.find((o) => o.id === activeOrgId)?.role;
+  if (role !== 'OWNER') {
+    return (
+      <div className="mx-auto max-w-3xl p-6">
+        <div className="rounded-xl border border-zinc-200 bg-white p-8 text-center dark:border-zinc-800 dark:bg-zinc-900">
+          <ShieldAlert className="mx-auto h-8 w-8 text-zinc-300" />
+          <h1 className="mt-3 text-base font-semibold text-zinc-800 dark:text-zinc-100">Acesso restrito</h1>
+          <p className="mt-1 text-sm text-zinc-500">O fechamento de faturas está disponível apenas para o dono da conta.</p>
+        </div>
+      </div>
+    );
+  }
+  return <Fechamento />;
+}
+
+function Fechamento() {
+  const qc = useQueryClient();
+  const [month, setMonth] = useState(currentMonth());
+  const [tab, setTab] = useState<Tab>('validar');
+  const [report, setReport] = useState<UploadReport | null>(null);
+  const [linking, setLinking] = useState<FiscalInvoiceRow | null>(null);
+  const [cfgOpen, setCfgOpen] = useState(false);
+  const fileRef = useRef<HTMLInputElement>(null);
+
+  const { data, isLoading } = useQuery({
+    queryKey: ['fiscal-close', month],
+    queryFn: () => fiscalCloseService.overview(month),
+    placeholderData: (p) => p,
+  });
+  const refresh = () => qc.invalidateQueries({ queryKey: ['fiscal-close'] });
+
+  const upload = useMutation({
+    mutationFn: (f: File) => fiscalCloseService.upload(f),
+    onSuccess: (r) => {
+      setReport(r);
+      toast.success(`${r.notas} nota(s) processada(s): ${r.vinculadas} vinculada(s)`);
+      refresh();
+    },
+    onError: (e: any) => toast.error(e?.response?.data?.message || 'Falha ao processar o arquivo'),
+  });
+
+  const review = useMutation({
+    mutationFn: (v: { id: string; acao: 'confirmar' | 'ignorar' | 'reabrir'; nota?: string | null }) =>
+      fiscalCloseService.reviewInvoice(v.id, v.acao, v.nota),
+    onSuccess: () => {
+      toast.success('Nota atualizada');
+      refresh();
+    },
+    onError: (e: any) => toast.error(e?.response?.data?.message || 'Falha ao atualizar a nota'),
+  });
+
+  const reviewOrder = useMutation({
+    mutationFn: (v: { id: string; noInvoiceNeeded?: boolean; nota?: string | null }) =>
+      fiscalCloseService.reviewOrder(v.id, { noInvoiceNeeded: v.noInvoiceNeeded, nota: v.nota }),
+    onSuccess: () => {
+      toast.success('Pedido atualizado');
+      refresh();
+    },
+    onError: () => toast.error('Falha ao atualizar o pedido'),
+  });
+
+  function pickFile(f: File | undefined | null) {
+    if (!f) return;
+    if (!/\.(zip|xml)$/i.test(f.name)) {
+      toast.error('Envie um arquivo .zip com os XMLs (ou um .xml)');
+      return;
+    }
+    upload.mutate(f);
+  }
+
+  async function downloadXml(id: string, numero: string | null) {
+    try {
+      const blob = await fiscalCloseService.downloadXml(id);
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `nfe-${numero ?? id}.xml`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    } catch {
+      toast.error('Falha ao baixar o XML');
+    }
+  }
+
+  const t = data?.totais;
+  const tabs: Array<{ key: Tab; label: string; n?: number; warn?: boolean }> = [
+    { key: 'validar', label: 'Notas a validar', n: t?.notasAValidar, warn: !!t?.notasAValidar },
+    { key: 'semNota', label: `Pedidos sem nota (${data?.config.staleDays ?? 20}+ dias)`, n: t?.pedidosSemNota, warn: !!t?.pedidosSemNota },
+    { key: 'margem', label: 'Pedidos com nota · margem', n: t?.pedidosComNota },
+    { key: 'notas', label: 'Notas do mês', n: t?.notasMes },
+  ];
+
+  return (
+    <div className="h-full overflow-y-auto">
+      <div className="mx-auto w-full max-w-7xl space-y-6 p-4 sm:p-6">
+        {/* Cabeçalho */}
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h1 className="flex items-center gap-2 text-2xl font-bold text-zinc-900 dark:text-zinc-100">
+              <Receipt className="h-6 w-6 text-primary" /> Fechamento de faturas
+            </h1>
+            <p className="mt-1 text-sm text-zinc-500">
+              Notas fiscais do fornecedor × pedidos do CRM, pela referência na observação da nota. Visível apenas para o dono da conta.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              type="month"
+              value={month}
+              onChange={(e) => setMonth(e.target.value || currentMonth())}
+              className="rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-sm dark:border-zinc-700 dark:bg-zinc-900"
+            />
+            <button
+              onClick={() => setCfgOpen((v) => !v)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-200 px-3 py-1.5 text-sm text-zinc-700 hover:bg-zinc-50 dark:border-zinc-700 dark:text-zinc-200 dark:hover:bg-zinc-800"
+            >
+              <Settings2 className="h-4 w-4" /> Configurar
+            </button>
+          </div>
+        </div>
+
+        {cfgOpen && data && (
+          <ConfigPanel
+            startDate={data.config.startDate}
+            staleDays={data.config.staleDays}
+            onSaved={() => {
+              setCfgOpen(false);
+              refresh();
+            }}
+          />
+        )}
+
+        {/* Upload */}
+        <div
+          onDragOver={(e) => e.preventDefault()}
+          onDrop={(e) => {
+            e.preventDefault();
+            pickFile(e.dataTransfer.files?.[0]);
+          }}
+          className="flex flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-zinc-300 bg-white p-6 text-center dark:border-zinc-700 dark:bg-zinc-900"
+        >
+          {upload.isPending ? (
+            <>
+              <Loader2 className="h-7 w-7 animate-spin text-primary" />
+              <p className="text-sm text-zinc-600 dark:text-zinc-300">Processando as notas…</p>
+            </>
+          ) : (
+            <>
+              <FileArchive className="h-7 w-7 text-zinc-400" />
+              <p className="text-sm text-zinc-600 dark:text-zinc-300">
+                Arraste o <b>.zip</b> com os XMLs das notas (ou um <b>.xml</b>) ou
+              </p>
+              <button
+                onClick={() => fileRef.current?.click()}
+                className="inline-flex items-center gap-2 rounded-md bg-primary px-3 py-1.5 text-sm font-medium text-white hover:opacity-90"
+              >
+                <Upload className="h-4 w-4" /> Escolher arquivo
+              </button>
+              <p className="text-[11px] text-zinc-400">Reenviar o mesmo arquivo não duplica notas; vínculos feitos à mão são mantidos.</p>
+            </>
+          )}
+          <input
+            ref={fileRef}
+            type="file"
+            accept=".zip,.xml,application/zip,text/xml,application/xml"
+            className="hidden"
+            onChange={(e) => {
+              pickFile(e.target.files?.[0]);
+              e.target.value = '';
+            }}
+          />
+        </div>
+
+        {report && <UploadResult r={report} onClose={() => setReport(null)} />}
+
+        {/* KPIs */}
+        {t && (
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+            <Kpi label="Notas no mês" value={String(t.notasMes)} hint={brl(t.valorNotasMes)} />
+            <Kpi label="Pedidos com nota" value={String(t.pedidosComNota)} hint={`Venda ${brl(t.venda)} · custo ${brl(t.custo)}`} />
+            <Kpi
+              label="Margem dos pedidos"
+              value={t.margemPct != null ? `${t.margemPct.toLocaleString('pt-BR')}%` : '—'}
+              hint={brl(t.margem)}
+              strong
+            />
+            <Kpi label="Notas a validar" value={String(t.notasAValidar)} hint="sem vínculo ou para conferir" warn={t.notasAValidar > 0} />
+            <Kpi
+              label={`Pedidos sem nota (${data!.config.staleDays}+ dias)`}
+              value={String(t.pedidosSemNota)}
+              hint={`${brl(t.valorPedidosSemNota)} · desde ${dia(data!.config.startDate)}`}
+              warn={t.pedidosSemNota > 0}
+            />
+          </div>
+        )}
+
+        {/* Abas */}
+        <div className="flex flex-wrap gap-1 border-b border-zinc-200 dark:border-zinc-800">
+          {tabs.map((x) => (
+            <button
+              key={x.key}
+              onClick={() => setTab(x.key)}
+              className={`-mb-px border-b-2 px-3 py-2 text-sm font-medium ${
+                tab === x.key
+                  ? 'border-primary text-primary'
+                  : 'border-transparent text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200'
+              }`}
+            >
+              {x.label}
+              {x.n != null && (
+                <span
+                  className={`ml-1.5 rounded-full px-1.5 py-0.5 text-[10px] ${
+                    x.warn ? 'bg-amber-100 text-amber-700 dark:bg-amber-500/10 dark:text-amber-400' : 'bg-zinc-100 text-zinc-500 dark:bg-zinc-800'
+                  }`}
+                >
+                  {x.n}
+                </span>
+              )}
+            </button>
+          ))}
+        </div>
+
+        {isLoading && !data ? (
+          <div className="flex items-center gap-2 text-sm text-zinc-400">
+            <Loader2 className="h-4 w-4 animate-spin" /> carregando…
+          </div>
+        ) : data ? (
+          <div className="overflow-x-auto rounded-xl border border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900">
+            {tab === 'validar' && (
+              <InvoiceTable
+                rows={data.notasAValidar}
+                empty="Nenhuma nota para validar."
+                onLink={setLinking}
+                onReview={(id, acao, nota) => review.mutate({ id, acao, nota })}
+                onXml={downloadXml}
+              />
+            )}
+            {tab === 'notas' && (
+              <InvoiceTable
+                rows={data.notasDoMes}
+                empty="Nenhuma nota com emissão neste mês."
+                onLink={setLinking}
+                onReview={(id, acao, nota) => review.mutate({ id, acao, nota })}
+                onXml={downloadXml}
+              />
+            )}
+            {tab === 'semNota' && (
+              <table className="w-full min-w-[900px] text-sm">
+                <thead className="text-left text-[11px] uppercase tracking-wide text-zinc-400">
+                  <tr>
+                    <th className="px-4 py-2 font-medium">Pedido</th>
+                    <th className="px-2 py-2 font-medium">Cliente</th>
+                    <th className="px-2 py-2 font-medium">Vendedor</th>
+                    <th className="px-2 py-2 font-medium">Data</th>
+                    <th className="px-2 py-2 text-right font-medium">Valor</th>
+                    <th className="px-2 py-2 font-medium">Observação</th>
+                    <th className="px-4 py-2 text-right font-medium">Ações</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {data.pedidosSemNota.length === 0 && (
+                    <tr>
+                      <td colSpan={7} className="px-4 py-8 text-center text-zinc-400">
+                        Nenhum pedido com {data.config.staleDays}+ dias sem nota.
+                      </td>
+                    </tr>
+                  )}
+                  {data.pedidosSemNota.map((p) => (
+                    <tr key={p.pedidoId} className="border-t border-zinc-100 align-top dark:border-zinc-800">
+                      <td className="px-4 py-2.5">
+                        <div className="font-medium text-zinc-800 dark:text-zinc-100">#{p.pedido}</div>
+                        {p.empresa && <div className="text-[11px] text-zinc-400">{p.empresa}</div>}
+                      </td>
+                      <td className="px-2 py-2.5">{p.cliente ?? '—'}</td>
+                      <td className="px-2 py-2.5 text-zinc-500">{p.vendedor ?? '—'}</td>
+                      <td className="px-2 py-2.5 whitespace-nowrap">
+                        {dia(p.data)}
+                        <span
+                          className={`ml-1.5 rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${
+                            (p.dias ?? 0) >= 40 ? 'bg-red-50 text-red-700 dark:bg-red-500/10 dark:text-red-400' : 'bg-amber-50 text-amber-700 dark:bg-amber-500/10 dark:text-amber-400'
+                          }`}
+                        >
+                          {p.dias}d
+                        </span>
+                      </td>
+                      <td className="px-2 py-2.5 text-right tabular-nums">{brl(p.valor)}</td>
+                      <td className="px-2 py-2.5 text-xs">
+                        <div className="text-amber-700 dark:text-amber-400">{p.observacao}</div>
+                        {p.nota && <div className="mt-0.5 text-zinc-500">Sua nota: {p.nota}</div>}
+                      </td>
+                      <td className="px-4 py-2.5 text-right">
+                        <div className="flex justify-end gap-1.5">
+                          <button
+                            className={btnGhost}
+                            onClick={() => {
+                              const nota = window.prompt('Observação para este pedido:', p.nota ?? '');
+                              if (nota !== null) reviewOrder.mutate({ id: p.pedidoId, nota });
+                            }}
+                          >
+                            Observação
+                          </button>
+                          <button
+                            className={btnGhost}
+                            title="Pedido que não depende da nota do fornecedor (estoque, outro fornecedor…)"
+                            onClick={() => {
+                              const nota = window.prompt('Por que este pedido não precisa de nota do fornecedor? (opcional)', '');
+                              if (nota !== null) reviewOrder.mutate({ id: p.pedidoId, noInvoiceNeeded: true, nota });
+                            }}
+                          >
+                            Não precisa de NF
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+            {tab === 'margem' && (
+              <table className="w-full min-w-[820px] text-sm">
+                <thead className="text-left text-[11px] uppercase tracking-wide text-zinc-400">
+                  <tr>
+                    <th className="px-4 py-2 font-medium">Pedido</th>
+                    <th className="px-2 py-2 font-medium">Cliente</th>
+                    <th className="px-2 py-2 font-medium">Nota(s)</th>
+                    <th className="px-2 py-2 text-right font-medium">Venda</th>
+                    <th className="px-2 py-2 text-right font-medium">Custo (nota)</th>
+                    <th className="px-2 py-2 text-right font-medium">Margem</th>
+                    <th className="px-4 py-2 text-right font-medium">%</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {data.pedidosComNota.length === 0 && (
+                    <tr>
+                      <td colSpan={7} className="px-4 py-8 text-center text-zinc-400">Nenhum pedido com nota neste mês.</td>
+                    </tr>
+                  )}
+                  {data.pedidosComNota.map((p) => (
+                    <tr key={p.pedidoId} className="border-t border-zinc-100 dark:border-zinc-800">
+                      <td className="px-4 py-2.5 font-medium text-zinc-800 dark:text-zinc-100">
+                        #{p.pedido}
+                        {p.divergente && (
+                          <span className="ml-1.5 rounded bg-amber-50 px-1 text-[10px] text-amber-700 dark:bg-amber-500/10 dark:text-amber-400">conferir</span>
+                        )}
+                      </td>
+                      <td className="px-2 py-2.5">{p.cliente ?? '—'}</td>
+                      <td className="px-2 py-2.5 text-xs text-zinc-500">{p.notas.join(', ')}</td>
+                      <td className="px-2 py-2.5 text-right tabular-nums">{brl(p.venda)}</td>
+                      <td className="px-2 py-2.5 text-right tabular-nums text-zinc-500">{brl(p.custo)}</td>
+                      <td className="px-2 py-2.5 text-right font-medium tabular-nums">{brl(p.margem)}</td>
+                      <td
+                        className={`px-4 py-2.5 text-right font-semibold tabular-nums ${
+                          p.margemPct == null
+                            ? 'text-zinc-400'
+                            : p.margemPct < 20
+                              ? 'text-red-600 dark:text-red-400'
+                              : p.margemPct < 40
+                                ? 'text-amber-600 dark:text-amber-400'
+                                : 'text-emerald-600 dark:text-emerald-400'
+                        }`}
+                      >
+                        {p.margemPct != null ? `${p.margemPct.toLocaleString('pt-BR')}%` : '—'}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </div>
+        ) : null}
+      </div>
+
+      {linking && (
+        <LinkDialog
+          invoice={linking}
+          onClose={() => setLinking(null)}
+          onDone={() => {
+            setLinking(null);
+            refresh();
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+const btnGhost =
+  'inline-flex items-center gap-1 rounded-md border border-zinc-200 px-2 py-1 text-xs font-medium text-zinc-700 hover:bg-zinc-50 disabled:opacity-50 dark:border-zinc-700 dark:text-zinc-200 dark:hover:bg-zinc-800';
+
+function Kpi({ label, value, hint, strong, warn }: { label: string; value: string; hint?: string; strong?: boolean; warn?: boolean }) {
+  return (
+    <div className="rounded-xl border border-zinc-200 bg-white p-4 dark:border-zinc-800 dark:bg-zinc-900">
+      <div className="text-xs text-zinc-500">{label}</div>
+      <div
+        className={`mt-1 text-2xl font-bold tabular-nums ${
+          warn ? 'text-amber-600 dark:text-amber-400' : strong ? 'text-primary' : 'text-zinc-900 dark:text-zinc-100'
+        }`}
+      >
+        {value}
+      </div>
+      {hint && <div className="mt-0.5 text-[11px] text-zinc-400">{hint}</div>}
+    </div>
+  );
+}
+
+function UploadResult({ r, onClose }: { r: UploadReport; onClose: () => void }) {
+  return (
+    <div className="rounded-xl border border-zinc-200 bg-white p-4 text-sm dark:border-zinc-800 dark:bg-zinc-900">
+      <div className="flex items-start justify-between gap-2">
+        <div className="flex items-center gap-2 font-medium text-zinc-800 dark:text-zinc-100">
+          <CheckCircle2 className="h-4 w-4 text-emerald-500" />
+          {r.notas} nota(s) de {r.arquivos} arquivo(s) · {r.novas} nova(s), {r.atualizadas} já existia(m)
+        </div>
+        <button onClick={onClose} className="text-zinc-400 hover:text-zinc-700">
+          <X className="h-4 w-4" />
+        </button>
+      </div>
+      <div className="mt-2 flex flex-wrap gap-2 text-xs">
+        <span className={`rounded-full px-2 py-0.5 ${STATUS.vinculada.cls}`}>{r.vinculadas} vinculada(s)</span>
+        <span className={`rounded-full px-2 py-0.5 ${STATUS.divergente.cls}`}>{r.divergentes} para conferir</span>
+        <span className={`rounded-full px-2 py-0.5 ${STATUS.sem_vinculo.cls}`}>{r.semVinculo} sem vínculo</span>
+        {r.erros.length > 0 && <span className={`rounded-full px-2 py-0.5 ${STATUS.ignorada.cls}`}>{r.erros.length} arquivo(s) com erro</span>}
+      </div>
+      {r.erros.length > 0 && (
+        <ul className="mt-2 space-y-0.5 text-xs text-red-600 dark:text-red-400">
+          {r.erros.slice(0, 10).map((e) => (
+            <li key={e.arquivo}>
+              {e.arquivo}: {e.erro}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+function InvoiceTable({
+  rows,
+  empty,
+  onLink,
+  onReview,
+  onXml,
+}: {
+  rows: FiscalInvoiceRow[];
+  empty: string;
+  onLink: (r: FiscalInvoiceRow) => void;
+  onReview: (id: string, acao: 'confirmar' | 'ignorar' | 'reabrir', nota?: string | null) => void;
+  onXml: (id: string, numero: string | null) => void;
+}) {
+  return (
+    <table className="w-full min-w-[980px] text-sm">
+      <thead className="text-left text-[11px] uppercase tracking-wide text-zinc-400">
+        <tr>
+          <th className="px-4 py-2 font-medium">Nota</th>
+          <th className="px-2 py-2 font-medium">Emitente</th>
+          <th className="px-2 py-2 text-right font-medium">Valor</th>
+          <th className="px-2 py-2 font-medium">Referência na nota</th>
+          <th className="px-2 py-2 font-medium">Pedido</th>
+          <th className="px-2 py-2 font-medium">Observação</th>
+          <th className="px-4 py-2 text-right font-medium">Ações</th>
+        </tr>
+      </thead>
+      <tbody>
+        {rows.length === 0 && (
+          <tr>
+            <td colSpan={7} className="px-4 py-8 text-center text-zinc-400">
+              {empty}
+            </td>
+          </tr>
+        )}
+        {rows.map((n) => (
+          <tr key={n.id} className="border-t border-zinc-100 align-top dark:border-zinc-800">
+            <td className="px-4 py-2.5">
+              <div className="font-medium text-zinc-800 dark:text-zinc-100">NF {n.numero ?? '—'}</div>
+              <div className="text-[11px] text-zinc-400">{dia(n.emissao)}</div>
+              <span className={`mt-1 inline-block rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${STATUS[n.status].cls}`}>
+                {STATUS[n.status].label}
+              </span>
+            </td>
+            <td className="px-2 py-2.5 text-zinc-600 dark:text-zinc-300">{n.emitente ?? '—'}</td>
+            <td className="px-2 py-2.5 text-right tabular-nums">{brl(n.valor)}</td>
+            <td className="px-2 py-2.5 font-mono text-xs text-zinc-600 dark:text-zinc-300">{n.referencia ?? '—'}</td>
+            <td className="px-2 py-2.5">
+              {n.pedido ? (
+                <div>
+                  <div className="font-medium">#{n.pedido.numero}</div>
+                  <div className="text-[11px] text-zinc-500">
+                    {n.pedido.cliente ?? '—'} · {brl(n.pedido.valor)}
+                  </div>
+                </div>
+              ) : (
+                <span className="text-zinc-400">—</span>
+              )}
+            </td>
+            <td className="max-w-xs px-2 py-2.5 text-xs">
+              {n.alerta && (
+                <div className="flex gap-1 text-amber-700 dark:text-amber-400">
+                  <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                  <span>{n.alerta}</span>
+                </div>
+              )}
+              {n.nota && <div className="mt-0.5 text-zinc-500">Sua nota: {n.nota}</div>}
+              {n.matchedBy === 'manual' && <div className="mt-0.5 text-[11px] text-zinc-400">validada manualmente</div>}
+            </td>
+            <td className="px-4 py-2.5 text-right">
+              <div className="flex flex-wrap justify-end gap-1.5">
+                {n.status !== 'ignorada' && (
+                  <button className={btnGhost} onClick={() => onLink(n)}>
+                    <Link2 className="h-3.5 w-3.5" /> {n.pedido ? 'Trocar pedido' : 'Vincular'}
+                  </button>
+                )}
+                {n.status === 'divergente' && n.pedido && (
+                  <button
+                    className={btnGhost}
+                    onClick={() => {
+                      const nota = window.prompt('Confirmar o vínculo. Observação (opcional):', '');
+                      if (nota !== null) onReview(n.id, 'confirmar', nota);
+                    }}
+                  >
+                    <CheckCircle2 className="h-3.5 w-3.5" /> Confirmar
+                  </button>
+                )}
+                {n.status !== 'ignorada' ? (
+                  <button
+                    className={btnGhost}
+                    onClick={() => {
+                      const nota = window.prompt('Ignorar esta nota (não é de pedido de cliente). Motivo:', '');
+                      if (nota !== null) onReview(n.id, 'ignorar', nota);
+                    }}
+                  >
+                    Ignorar
+                  </button>
+                ) : (
+                  <button className={btnGhost} onClick={() => onReview(n.id, 'reabrir')}>
+                    <RotateCcw className="h-3.5 w-3.5" /> Reabrir
+                  </button>
+                )}
+                <button className={btnGhost} title="Baixar XML" onClick={() => onXml(n.id, n.numero)}>
+                  <FileCode2 className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
+function LinkDialog({ invoice, onClose, onDone }: { invoice: FiscalInvoiceRow; onClose: () => void; onDone: () => void }) {
+  const firstNumber = invoice.referencia?.match(/\d{3,7}/)?.[0] ?? '';
+  const [q, setQ] = useState(firstNumber);
+  const [nota, setNota] = useState(invoice.nota ?? '');
+  const { data: results, isFetching } = useQuery({
+    queryKey: ['fiscal-close-search', q],
+    queryFn: () => fiscalCloseService.searchOrders(q),
+    enabled: q.trim().length >= 2,
+  });
+  const link = useMutation({
+    mutationFn: (o: OrderOption | null) => fiscalCloseService.link(invoice.id, o?.id ?? null, nota),
+    onSuccess: () => {
+      toast.success('Vínculo salvo');
+      onDone();
+    },
+    onError: (e: any) => toast.error(e?.response?.data?.message || 'Falha ao vincular'),
+  });
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" onClick={onClose}>
+      <div
+        className="w-full max-w-lg rounded-xl border border-zinc-200 bg-white p-5 shadow-xl dark:border-zinc-800 dark:bg-zinc-900"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-start justify-between">
+          <div>
+            <h2 className="font-semibold text-zinc-900 dark:text-zinc-100">Vincular NF {invoice.numero}</h2>
+            <p className="text-xs text-zinc-500">
+              {brl(invoice.valor)} · referência: <span className="font-mono">{invoice.referencia ?? '—'}</span>
+            </p>
+          </div>
+          <button onClick={onClose} className="text-zinc-400 hover:text-zinc-700">
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+        <div className="relative mt-4">
+          <Search className="absolute left-2.5 top-2 h-4 w-4 text-zinc-400" />
+          <input
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+            placeholder="Número do pedido ou nome do cliente"
+            autoFocus
+            className="w-full rounded-md border border-zinc-200 bg-white py-1.5 pl-8 pr-3 text-sm dark:border-zinc-700 dark:bg-zinc-900"
+          />
+        </div>
+        <div className="mt-2 max-h-64 overflow-y-auto rounded-md border border-zinc-100 dark:border-zinc-800">
+          {isFetching && <div className="p-3 text-xs text-zinc-400">buscando…</div>}
+          {!isFetching && (results ?? []).length === 0 && <div className="p-3 text-xs text-zinc-400">Nenhum pedido encontrado.</div>}
+          {(results ?? []).map((o) => (
+            <button
+              key={o.id}
+              disabled={link.isPending}
+              onClick={() => link.mutate(o)}
+              className="flex w-full items-center justify-between gap-2 border-b border-zinc-50 px-3 py-2 text-left text-sm last:border-0 hover:bg-zinc-50 dark:border-zinc-800 dark:hover:bg-zinc-800"
+            >
+              <span>
+                <b>#{o.numero}</b> · {o.cliente ?? '—'}
+                <span className="block text-[11px] text-zinc-500">
+                  {dia(o.data)} · {o.situacao ?? '—'}
+                  {o.empresa ? ` · ${o.empresa}` : ''}
+                </span>
+              </span>
+              <span className="tabular-nums text-zinc-600 dark:text-zinc-300">{brl(o.valor)}</span>
+            </button>
+          ))}
+        </div>
+        <label className="mt-3 block text-xs font-medium text-zinc-700 dark:text-zinc-300">Observação (opcional)</label>
+        <input
+          value={nota}
+          onChange={(e) => setNota(e.target.value)}
+          className="mt-1 w-full rounded-md border border-zinc-200 bg-white px-2.5 py-1.5 text-sm dark:border-zinc-700 dark:bg-zinc-900"
+        />
+        {invoice.pedido && (
+          <button onClick={() => link.mutate(null)} disabled={link.isPending} className="mt-3 text-xs text-red-600 hover:underline">
+            Desvincular do pedido #{invoice.pedido.numero}
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function ConfigPanel({ startDate, staleDays, onSaved }: { startDate: string; staleDays: number; onSaved: () => void }) {
+  const [start, setStart] = useState(new Date(startDate).toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' }));
+  const [days, setDays] = useState(String(staleDays));
+  const save = useMutation({
+    mutationFn: () => fiscalCloseService.updateConfig({ startDate: start, staleDays: Number(days) }),
+    onSuccess: () => {
+      toast.success('Configuração salva');
+      onSaved();
+    },
+    onError: (e: any) => toast.error(e?.response?.data?.message || 'Falha ao salvar'),
+  });
+  return (
+    <div className="flex flex-wrap items-end gap-3 rounded-xl border border-zinc-200 bg-white p-4 dark:border-zinc-800 dark:bg-zinc-900">
+      <div>
+        <label className="block text-xs font-medium text-zinc-700 dark:text-zinc-300">Controlar pedidos a partir de</label>
+        <input
+          type="date"
+          value={start}
+          onChange={(e) => setStart(e.target.value)}
+          className="mt-1 rounded-md border border-zinc-200 bg-white px-2.5 py-1.5 text-sm dark:border-zinc-700 dark:bg-zinc-900"
+        />
+      </div>
+      <div>
+        <label className="block text-xs font-medium text-zinc-700 dark:text-zinc-300">Dias sem nota até alertar</label>
+        <input
+          type="number"
+          min={1}
+          max={365}
+          value={days}
+          onChange={(e) => setDays(e.target.value)}
+          className="mt-1 w-24 rounded-md border border-zinc-200 bg-white px-2.5 py-1.5 text-sm dark:border-zinc-700 dark:bg-zinc-900"
+        />
+      </div>
+      <button
+        onClick={() => save.mutate()}
+        disabled={save.isPending}
+        className="inline-flex items-center gap-2 rounded-md bg-primary px-3 py-1.5 text-sm font-medium text-white hover:opacity-90 disabled:opacity-50"
+      >
+        {save.isPending && <Loader2 className="h-4 w-4 animate-spin" />} Salvar
+      </button>
+    </div>
+  );
+}

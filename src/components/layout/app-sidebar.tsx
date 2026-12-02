@@ -16,6 +16,7 @@ import {
   Megaphone,
   Activity,
   BadgeDollarSign,
+  Receipt,
 } from 'lucide-react';
 import { usePermissions } from '@/hooks/use-permissions';
 import { InboxTree } from '@/features/inbox-views/components/inbox-tree';
@@ -140,6 +141,12 @@ export function AppSidebar() {
             <SidebarItem href="/comissoes">
               <BadgeDollarSign className="size-5" />
               <SidebarLabel>Comissões</SidebarLabel>
+            </SidebarItem>
+          )}
+          {isOwner && (
+            <SidebarItem href="/fechamento-faturas">
+              <Receipt className="size-5" />
+              <SidebarLabel>Fechamento de faturas</SidebarLabel>
             </SidebarItem>
           )}
           {user?.isPlatformAdmin && (
