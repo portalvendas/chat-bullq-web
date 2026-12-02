@@ -94,6 +94,14 @@ export const commissionsService = {
     const { data } = await api.post('/commissions/refresh-freight', null, { params: { month } });
     return unwrap(data);
   },
+  /** Relatório de conferência de UM vendedor (pedidos, ticket médio, meta × atingido, comissão). */
+  async exportVendorXlsx(month: string, vendedor: string): Promise<Blob> {
+    const { data } = await api.get('/commissions/report/export/vendedor', {
+      params: { month, vendedor },
+      responseType: 'blob',
+    });
+    return data as Blob;
+  },
   async exportXlsx(month: string): Promise<Blob> {
     const { data } = await api.get('/commissions/report/export', {
       params: { month },

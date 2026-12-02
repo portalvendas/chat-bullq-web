@@ -114,6 +114,30 @@ function Comissoes() {
     },
   });
 
+  /** Baixa o relatório de conferência de um vendedor (para enviar a ele). */
+  async function handleVendorExport(vendedor: string) {
+    try {
+      const blob = await commissionsService.exportVendorXlsx(month, vendedor);
+      const slug =
+        vendedor
+          .normalize('NFD')
+          .replace(/[\u0300-\u036f]/g, '')
+          .replace(/[^A-Za-z0-9]+/g, '_')
+          .replace(/^_+|_+$/g, '')
+          .toLowerCase() || 'vendedor';
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `vendas_${slug}_${month}.xlsx`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    } catch {
+      toast.error('Falha ao gerar o relatório do vendedor');
+    }
+  }
+
   async function handleExport() {
     try {
       setExporting(true);
@@ -236,6 +260,7 @@ function Comissoes() {
                       r={r}
                       onGoal={(goal) => saveGoal.mutate({ vendedor: r.vendedor, goal })}
                       onCreateRule={() => setEditing({ vendedor: r.vendedor })}
+                      onDownload={() => handleVendorExport(r.vendedor)}
                     />
                   ))}
                 </tbody>
@@ -322,19 +347,45 @@ function ReportRow({
   r,
   onGoal,
   onCreateRule,
+  onDownload,
 }: {
   r: CommissionRow;
   onGoal: (goal: number | null) => void;
   onCreateRule: () => void;
+  /** Baixa o relatório de conferência deste vendedor (.xlsx). */
+  onDownload: () => Promise<void>;
 }) {
   const [goalTxt, setGoalTxt] = useState<string | null>(null);
+  const [downloading, setDownloading] = useState(false);
   const c = r.calc;
   const ating = c?.atingimento ?? null;
   const bar = Math.min(100, Math.round((ating ?? 0) * 100));
   return (
     <tr className="border-t border-zinc-100 dark:border-zinc-800">
       <td className="px-4 py-2.5">
-        <div className="font-medium text-zinc-800 dark:text-zinc-100">{r.vendedor}</div>
+        <div className="flex items-center gap-1.5">
+          <span className="font-medium text-zinc-800 dark:text-zinc-100">{r.vendedor}</span>
+          {r.pedidos > 0 && (
+            <button
+              type="button"
+              disabled={downloading}
+              onClick={async () => {
+                setDownloading(true);
+                try {
+                  await onDownload();
+                } finally {
+                  setDownloading(false);
+                }
+              }}
+              title="Baixar relatório de vendas do vendedor (pedidos, ticket médio, meta × atingido e comissão)"
+              aria-label={`Baixar relatório de vendas de ${r.vendedor}`}
+              className="inline-flex items-center gap-1 rounded-md border border-zinc-200 px-1.5 py-0.5 text-[11px] font-medium text-zinc-600 hover:bg-zinc-50 hover:text-primary disabled:opacity-50 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800"
+            >
+              {downloading ? <Loader2 className="h-3 w-3 animate-spin" /> : <Download className="h-3 w-3" />}
+              Relatório
+            </button>
+          )}
+        </div>
         {r.fretePendente > 0 && <div className="text-[11px] text-amber-600">{r.fretePendente} a apurar no Tiny</div>}
       </td>
       <td className="px-2 py-2.5 text-right tabular-nums">{r.pedidos}</td>
