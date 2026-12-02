@@ -14,6 +14,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import {
   AlertTriangle,
+  CalendarCheck,
   CheckCircle2,
   FileArchive,
   FileCode2,
@@ -32,6 +33,8 @@ import {
   fiscalCloseService,
   type FiscalInvoiceRow,
   type InvoiceStatus,
+  type MonthOrder,
+  type PedidoStatus,
   type OrderOption,
   type UploadReport,
 } from '@/features/fiscal-close/services/fiscal-close.service';
@@ -53,7 +56,25 @@ const STATUS: Record<InvoiceStatus, { label: string; cls: string }> = {
   ignorada: { label: 'Ignorada', cls: 'bg-zinc-100 text-zinc-500 dark:bg-zinc-800 dark:text-zinc-400' },
 };
 
-type Tab = 'validar' | 'semNota' | 'margem' | 'notas';
+type Tab = 'pedidos' | 'validar' | 'semNota' | 'notas';
+
+const PED_STATUS: Record<PedidoStatus, { label: string; cls: string }> = {
+  com_nota: { label: 'Com nota', cls: 'bg-emerald-50 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-400' },
+  conferir: { label: 'Nota a conferir', cls: 'bg-amber-50 text-amber-700 dark:bg-amber-500/10 dark:text-amber-400' },
+  aguardando: { label: 'Aguardando nota', cls: 'bg-sky-50 text-sky-700 dark:bg-sky-500/10 dark:text-sky-400' },
+  sem_nota: { label: 'Sem nota', cls: 'bg-red-50 text-red-700 dark:bg-red-500/10 dark:text-red-400' },
+  dispensado: { label: 'Não precisa de NF', cls: 'bg-zinc-100 text-zinc-500 dark:bg-zinc-800 dark:text-zinc-400' },
+};
+
+/** "2026-09" → "set/2026". */
+function mesLabel(key: string | null | undefined): string {
+  if (!key) return '—';
+  const [y, m] = key.split('-').map(Number);
+  return new Date(Date.UTC(y, m - 1, 15))
+    .toLocaleDateString('pt-BR', { month: 'short', year: 'numeric', timeZone: 'UTC' })
+    .replace('. de ', '/')
+    .replace(' de ', '/');
+}
 
 export default function FechamentoFaturasPage() {
   const { organizations, activeOrgId } = useAuthStore();
@@ -75,15 +96,17 @@ export default function FechamentoFaturasPage() {
 function Fechamento() {
   const qc = useQueryClient();
   const [month, setMonth] = useState(currentMonth());
-  const [tab, setTab] = useState<Tab>('validar');
+  const [tab, setTab] = useState<Tab>('pedidos');
+  const [pendAll, setPendAll] = useState(false);
+  const [pedFilter, setPedFilter] = useState<PedidoStatus | 'todos'>('todos');
   const [report, setReport] = useState<UploadReport | null>(null);
   const [linking, setLinking] = useState<FiscalInvoiceRow | null>(null);
   const [cfgOpen, setCfgOpen] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
 
   const { data, isLoading } = useQuery({
-    queryKey: ['fiscal-close', month],
-    queryFn: () => fiscalCloseService.overview(month),
+    queryKey: ['fiscal-close', month, pendAll],
+    queryFn: () => fiscalCloseService.overview(month, pendAll ? 'todas' : 'mes'),
     placeholderData: (p) => p,
   });
   const refresh = () => qc.invalidateQueries({ queryKey: ['fiscal-close'] });
@@ -145,11 +168,12 @@ function Fechamento() {
 
   const t = data?.totais;
   const tabs: Array<{ key: Tab; label: string; n?: number; warn?: boolean }> = [
+    { key: 'pedidos', label: 'Pedidos do mês · venda × custo', n: t?.pedidosMes },
     { key: 'validar', label: 'Notas a validar', n: t?.notasAValidar, warn: !!t?.notasAValidar },
-    { key: 'semNota', label: `Pedidos sem nota (${data?.config.staleDays ?? 20}+ dias)`, n: t?.pedidosSemNota, warn: !!t?.pedidosSemNota },
-    { key: 'margem', label: 'Pedidos com nota · margem', n: t?.pedidosComNota },
-    { key: 'notas', label: 'Notas do mês', n: t?.notasMes },
+    { key: 'semNota', label: `Sem nota ${data?.config.staleDays ?? 20}+ dias (todos os meses)`, n: t?.pedidosSemNota, warn: !!t?.pedidosSemNota },
+    { key: 'notas', label: 'Fatura da fábrica (notas emitidas no mês)', n: t?.notasMes },
   ];
+  const pedidosFiltrados = (data?.pedidosDoMes ?? []).filter((p) => pedFilter === 'todos' || p.status === pedFilter);
 
   return (
     <div className="h-full overflow-y-auto">
@@ -234,23 +258,54 @@ function Fechamento() {
 
         {report && <UploadResult r={report} onClose={() => setReport(null)} />}
 
-        {/* KPIs */}
+        {/* Prazo do fechamento — o mês é o do PEDIDO (competência da venda) */}
+        {data && t && (
+          <div
+            className={`flex flex-wrap items-center gap-2 rounded-xl border p-3 text-sm ${
+              data.fechamento.pronto
+                ? 'border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-900/50 dark:bg-emerald-950/30 dark:text-emerald-300'
+                : 'border-zinc-200 bg-white text-zinc-700 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300'
+            }`}
+          >
+            <CalendarCheck className="h-4 w-4 shrink-0" />
+            <span>
+              Fechamento de <b>{mesLabel(data.month)}</b> (pedidos criados no mês):{' '}
+              {data.fechamento.pronto
+                ? 'pronto para fechar — todos os pedidos têm nota ou foram justificados.'
+                : data.fechamento.prazoPassou
+                  ? `prazo de faturamento encerrado em ${dia(data.fechamento.prazo)} — ${t.semNotaMes + t.aguardando} pedido(s) ainda sem nota.`
+                  : `aguardando faturamento até ${dia(data.fechamento.prazo)} (fim do mês + ${data.config.staleDays} dias) · ${t.aguardando} pedido(s) dentro do prazo.`}
+            </span>
+          </div>
+        )}
+
+        {/* KPIs — mês do pedido */}
         {t && (
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
-            <Kpi label="Notas no mês" value={String(t.notasMes)} hint={brl(t.valorNotasMes)} />
-            <Kpi label="Pedidos com nota" value={String(t.pedidosComNota)} hint={`Venda ${brl(t.venda)} · custo ${brl(t.custo)}`} />
+            <Kpi label="Pedidos do mês" value={String(t.pedidosMes)} hint={`Venda ${brl(t.vendaMes)}`} />
             <Kpi
-              label="Margem dos pedidos"
+              label="Com nota"
+              value={String(t.pedidosComNota)}
+              hint={`${t.coberturaPct != null ? `${t.coberturaPct.toLocaleString('pt-BR')}% dos pedidos` : '—'}${
+                t.dispensados ? ` · ${t.dispensados} sem NF necessária` : ''
+              }`}
+            />
+            <Kpi
+              label="Margem (venda × custo NF)"
               value={t.margemPct != null ? `${t.margemPct.toLocaleString('pt-BR')}%` : '—'}
-              hint={brl(t.margem)}
+              hint={`Venda ${brl(t.vendaComNota)} · custo ${brl(t.custo)}`}
               strong
             />
-            <Kpi label="Notas a validar" value={String(t.notasAValidar)} hint="sem vínculo ou para conferir" warn={t.notasAValidar > 0} />
             <Kpi
-              label={`Pedidos sem nota (${data!.config.staleDays}+ dias)`}
-              value={String(t.pedidosSemNota)}
-              hint={`${brl(t.valorPedidosSemNota)} · desde ${dia(data!.config.startDate)}`}
-              warn={t.pedidosSemNota > 0}
+              label="Sem nota / aguardando"
+              value={`${t.semNotaMes} / ${t.aguardando}`}
+              hint={`${brl(t.valorSemNotaMes)} sem nota · ${brl(t.valorAguardando)} no prazo`}
+              warn={t.semNotaMes > 0}
+            />
+            <Kpi
+              label="Fatura da fábrica (emitidas no mês)"
+              value={brl(t.valorNotasMes)}
+              hint={`${t.notasMes} nota(s)${t.notasDePedidosAnteriores ? ` · ${t.notasDePedidosAnteriores} de pedidos de meses anteriores` : ''}`}
             />
           </div>
         )}
@@ -287,9 +342,52 @@ function Fechamento() {
           </div>
         ) : data ? (
           <div className="overflow-x-auto rounded-xl border border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900">
+            {tab === 'pedidos' && (
+              <div>
+                <div className="flex flex-wrap gap-1.5 border-b border-zinc-100 p-3 dark:border-zinc-800">
+                  {(['todos', 'com_nota', 'conferir', 'aguardando', 'sem_nota', 'dispensado'] as const).map((k) => {
+                    const n = k === 'todos' ? data.pedidosDoMes.length : data.pedidosDoMes.filter((p) => p.status === k).length;
+                    return (
+                      <button
+                        key={k}
+                        onClick={() => setPedFilter(k)}
+                        className={`rounded-full px-2.5 py-1 text-xs font-medium ${
+                          pedFilter === k
+                            ? 'bg-primary text-primary-foreground'
+                            : 'bg-zinc-100 text-zinc-600 hover:bg-zinc-200 dark:bg-zinc-800 dark:text-zinc-300'
+                        }`}
+                      >
+                        {k === 'todos' ? 'Todos' : PED_STATUS[k].label} ({n})
+                      </button>
+                    );
+                  })}
+                </div>
+                <MonthOrdersTable
+                  rows={pedidosFiltrados}
+                  month={data.month}
+                  onNote={(p) => {
+                    const nota = window.prompt('Observação para este pedido:', p.nota ?? '');
+                    if (nota !== null) reviewOrder.mutate({ id: p.pedidoId, nota });
+                  }}
+                  onNoInvoice={(p, value) => {
+                    const nota = value ? window.prompt('Por que este pedido não precisa de nota do fornecedor? (opcional)', '') : '';
+                    if (nota !== null) reviewOrder.mutate({ id: p.pedidoId, noInvoiceNeeded: value, nota: value ? nota : undefined });
+                  }}
+                />
+              </div>
+            )}
+            {tab === 'validar' && (
+              <div className="flex items-center justify-end gap-2 border-b border-zinc-100 px-3 py-2 text-xs text-zinc-500 dark:border-zinc-800">
+                <label className="flex items-center gap-1.5">
+                  <input type="checkbox" checked={pendAll} onChange={(e) => setPendAll(e.target.checked)} />
+                  Mostrar de todos os meses (senão, só as emitidas em {mesLabel(data.month)})
+                </label>
+              </div>
+            )}
             {tab === 'validar' && (
               <InvoiceTable
                 rows={data.notasAValidar}
+                month={data.month}
                 empty="Nenhuma nota para validar."
                 onLink={setLinking}
                 onReview={(id, acao, nota) => review.mutate({ id, acao, nota })}
@@ -299,6 +397,7 @@ function Fechamento() {
             {tab === 'notas' && (
               <InvoiceTable
                 rows={data.notasDoMes}
+                month={data.month}
                 empty="Nenhuma nota com emissão neste mês."
                 onLink={setLinking}
                 onReview={(id, acao, nota) => review.mutate({ id, acao, nota })}
@@ -377,56 +476,6 @@ function Fechamento() {
                 </tbody>
               </table>
             )}
-            {tab === 'margem' && (
-              <table className="w-full min-w-[820px] text-sm">
-                <thead className="text-left text-[11px] uppercase tracking-wide text-zinc-400">
-                  <tr>
-                    <th className="px-4 py-2 font-medium">Pedido</th>
-                    <th className="px-2 py-2 font-medium">Cliente</th>
-                    <th className="px-2 py-2 font-medium">Nota(s)</th>
-                    <th className="px-2 py-2 text-right font-medium">Venda</th>
-                    <th className="px-2 py-2 text-right font-medium">Custo (nota)</th>
-                    <th className="px-2 py-2 text-right font-medium">Margem</th>
-                    <th className="px-4 py-2 text-right font-medium">%</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {data.pedidosComNota.length === 0 && (
-                    <tr>
-                      <td colSpan={7} className="px-4 py-8 text-center text-zinc-400">Nenhum pedido com nota neste mês.</td>
-                    </tr>
-                  )}
-                  {data.pedidosComNota.map((p) => (
-                    <tr key={p.pedidoId} className="border-t border-zinc-100 dark:border-zinc-800">
-                      <td className="px-4 py-2.5 font-medium text-zinc-800 dark:text-zinc-100">
-                        #{p.pedido}
-                        {p.divergente && (
-                          <span className="ml-1.5 rounded bg-amber-50 px-1 text-[10px] text-amber-700 dark:bg-amber-500/10 dark:text-amber-400">conferir</span>
-                        )}
-                      </td>
-                      <td className="px-2 py-2.5">{p.cliente ?? '—'}</td>
-                      <td className="px-2 py-2.5 text-xs text-zinc-500">{p.notas.join(', ')}</td>
-                      <td className="px-2 py-2.5 text-right tabular-nums">{brl(p.venda)}</td>
-                      <td className="px-2 py-2.5 text-right tabular-nums text-zinc-500">{brl(p.custo)}</td>
-                      <td className="px-2 py-2.5 text-right font-medium tabular-nums">{brl(p.margem)}</td>
-                      <td
-                        className={`px-4 py-2.5 text-right font-semibold tabular-nums ${
-                          p.margemPct == null
-                            ? 'text-zinc-400'
-                            : p.margemPct < 20
-                              ? 'text-red-600 dark:text-red-400'
-                              : p.margemPct < 40
-                                ? 'text-amber-600 dark:text-amber-400'
-                                : 'text-emerald-600 dark:text-emerald-400'
-                        }`}
-                      >
-                        {p.margemPct != null ? `${p.margemPct.toLocaleString('pt-BR')}%` : '—'}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            )}
           </div>
         ) : null}
       </div>
@@ -497,12 +546,15 @@ function UploadResult({ r, onClose }: { r: UploadReport; onClose: () => void }) 
 
 function InvoiceTable({
   rows,
+  month,
   empty,
   onLink,
   onReview,
   onXml,
 }: {
   rows: FiscalInvoiceRow[];
+  /** Mês exibido (AAAA-MM): marca notas de pedidos de outro mês. */
+  month: string;
   empty: string;
   onLink: (r: FiscalInvoiceRow) => void;
   onReview: (id: string, acao: 'confirmar' | 'ignorar' | 'reabrir', nota?: string | null) => void;
@@ -544,7 +596,14 @@ function InvoiceTable({
             <td className="px-2 py-2.5">
               {n.pedido ? (
                 <div>
-                  <div className="font-medium">#{n.pedido.numero}</div>
+                  <div className="font-medium">
+                    #{n.pedido.numero}
+                    {n.mesPedido && n.mesPedido !== month && (
+                      <span className="ml-1.5 rounded bg-sky-50 px-1 text-[10px] font-normal text-sky-700 dark:bg-sky-500/10 dark:text-sky-400">
+                        pedido de {mesLabel(n.mesPedido)}
+                      </span>
+                    )}
+                  </div>
                   <div className="text-[11px] text-zinc-500">
                     {n.pedido.cliente ?? '—'} · {brl(n.pedido.valor)}
                   </div>
@@ -731,5 +790,132 @@ function ConfigPanel({ startDate, staleDays, onSaved }: { startDate: string; sta
         {save.isPending && <Loader2 className="h-4 w-4 animate-spin" />} Salvar
       </button>
     </div>
+  );
+}
+
+/** Pedidos criados no mês × nota(s) da fábrica (qualquer emissão): venda × custo × margem. */
+function MonthOrdersTable({
+  rows,
+  month,
+  onNote,
+  onNoInvoice,
+}: {
+  rows: MonthOrder[];
+  month: string;
+  onNote: (p: MonthOrder) => void;
+  onNoInvoice: (p: MonthOrder, value: boolean) => void;
+}) {
+  const total = rows.reduce(
+    (a, p) => ({
+      venda: a.venda + p.venda,
+      custo: a.custo + (p.custo ?? 0),
+      vendaComNota: a.vendaComNota + (p.custo != null ? p.venda : 0),
+    }),
+    { venda: 0, custo: 0, vendaComNota: 0 },
+  );
+  const margemPct = total.vendaComNota > 0 ? ((total.vendaComNota - total.custo) / total.vendaComNota) * 100 : null;
+  const pctCls = (v: number | null) =>
+    v == null
+      ? 'text-zinc-400'
+      : v < 20
+        ? 'text-red-600 dark:text-red-400'
+        : v < 40
+          ? 'text-amber-600 dark:text-amber-400'
+          : 'text-emerald-600 dark:text-emerald-400';
+
+  return (
+    <table className="w-full min-w-[1060px] text-sm">
+      <thead className="text-left text-[11px] uppercase tracking-wide text-zinc-400">
+        <tr>
+          <th className="px-4 py-2 font-medium">Pedido</th>
+          <th className="px-2 py-2 font-medium">Cliente</th>
+          <th className="px-2 py-2 font-medium">Vendedor</th>
+          <th className="px-2 py-2 font-medium">Nota(s) da fábrica</th>
+          <th className="px-2 py-2 text-right font-medium">Venda</th>
+          <th className="px-2 py-2 text-right font-medium">Custo NF</th>
+          <th className="px-2 py-2 text-right font-medium">Margem</th>
+          <th className="px-2 py-2 text-right font-medium">%</th>
+          <th className="px-4 py-2 text-right font-medium">Situação</th>
+        </tr>
+      </thead>
+      <tbody>
+        {rows.length === 0 && (
+          <tr>
+            <td colSpan={9} className="px-4 py-8 text-center text-zinc-400">
+              Nenhum pedido neste filtro.
+            </td>
+          </tr>
+        )}
+        {rows.map((p) => (
+          <tr key={p.pedidoId} className="border-t border-zinc-100 align-top dark:border-zinc-800">
+            <td className="px-4 py-2.5">
+              <div className="font-medium text-zinc-800 dark:text-zinc-100">#{p.pedido}</div>
+              <div className="text-[11px] text-zinc-400">
+                {dia(p.data)}
+                {p.empresa ? ` · ${p.empresa}` : ''}
+              </div>
+            </td>
+            <td className="px-2 py-2.5">{p.cliente ?? '—'}</td>
+            <td className="px-2 py-2.5 text-zinc-500">{p.vendedor ?? '—'}</td>
+            <td className="px-2 py-2.5 text-xs">
+              {p.notas.length === 0 ? (
+                <span className="text-zinc-400">—</span>
+              ) : (
+                p.notas.map((n) => (
+                  <div key={n.id} className="whitespace-nowrap">
+                    NF {n.numero ?? '—'} · {dia(n.emissao)} · {brl(n.valor)}
+                    {n.outroMes && (
+                      <span className="ml-1 rounded bg-sky-50 px-1 text-[10px] text-sky-700 dark:bg-sky-500/10 dark:text-sky-400">
+                        emitida em outro mês
+                      </span>
+                    )}
+                  </div>
+                ))
+              )}
+            </td>
+            <td className="px-2 py-2.5 text-right tabular-nums">{brl(p.venda)}</td>
+            <td className="px-2 py-2.5 text-right tabular-nums text-zinc-500">{p.custo != null ? brl(p.custo) : '—'}</td>
+            <td className="px-2 py-2.5 text-right font-medium tabular-nums">{p.margem != null ? brl(p.margem) : '—'}</td>
+            <td className={`px-2 py-2.5 text-right font-semibold tabular-nums ${pctCls(p.margemPct)}`}>
+              {p.margemPct != null ? `${p.margemPct.toLocaleString('pt-BR')}%` : '—'}
+            </td>
+            <td className="px-4 py-2.5 text-right">
+              <span className={`inline-block rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${PED_STATUS[p.status].cls}`}>
+                {PED_STATUS[p.status].label}
+                {(p.status === 'aguardando' || p.status === 'sem_nota') && p.dias != null ? ` · ${p.dias}d` : ''}
+              </span>
+              {p.observacao && <div className="mt-0.5 text-[11px] text-zinc-500">{p.observacao}</div>}
+              {p.nota && <div className="mt-0.5 text-[11px] text-zinc-500">Sua nota: {p.nota}</div>}
+              {(p.status === 'aguardando' || p.status === 'sem_nota' || p.status === 'dispensado') && (
+                <div className="mt-1 flex justify-end gap-1">
+                  <button className={btnGhost} onClick={() => onNote(p)}>
+                    Observação
+                  </button>
+                  <button className={btnGhost} onClick={() => onNoInvoice(p, p.status !== 'dispensado')}>
+                    {p.status === 'dispensado' ? 'Precisa de NF' : 'Não precisa de NF'}
+                  </button>
+                </div>
+              )}
+            </td>
+          </tr>
+        ))}
+      </tbody>
+      {rows.length > 0 && (
+        <tfoot>
+          <tr className="border-t-2 border-zinc-200 font-semibold dark:border-zinc-700">
+            <td className="px-4 py-2.5" colSpan={4}>
+              Total {mesLabel(month)} ({rows.length} pedidos)
+            </td>
+            <td className="px-2 py-2.5 text-right tabular-nums">{brl(total.venda)}</td>
+            <td className="px-2 py-2.5 text-right tabular-nums">{brl(total.custo)}</td>
+            <td className="px-2 py-2.5 text-right tabular-nums">{brl(total.vendaComNota - total.custo)}</td>
+            <td className={`px-2 py-2.5 text-right tabular-nums ${pctCls(margemPct)}`}>
+              {margemPct != null ? `${(Math.round(margemPct * 10) / 10).toLocaleString('pt-BR')}%` : '—'}
+            </td>
+            <td className="px-4 py-2.5 text-right text-[11px] font-normal text-zinc-400">margem sobre pedidos com nota</td>
+          </tr>
+        </tfoot>
+      )}
+    </table>
   );
 }

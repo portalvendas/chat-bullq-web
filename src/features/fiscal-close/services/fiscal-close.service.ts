@@ -20,7 +20,30 @@ export interface FiscalInvoiceRow {
   matchedBy: 'auto' | 'manual' | null;
   /** Referência lida da nota (ex.: "HELENA 11914 BRASPRESS"). */
   referencia: string | null;
+  /** Mês (AAAA-MM) do pedido vinculado. */
+  mesPedido?: string | null;
   pedido: { id: string; numero: string | null; cliente: string | null; valor: number; data: string | null; situacao: string | null } | null;
+}
+
+export type PedidoStatus = 'com_nota' | 'conferir' | 'aguardando' | 'sem_nota' | 'dispensado';
+
+/** Pedido criado no mês × nota(s) do fornecedor (qualquer mês de emissão). */
+export interface MonthOrder {
+  pedidoId: string;
+  pedido: string | null;
+  empresa: string | null;
+  cliente: string | null;
+  vendedor: string | null;
+  data: string | null;
+  dias: number | null;
+  venda: number;
+  custo: number | null;
+  margem: number | null;
+  margemPct: number | null;
+  notas: Array<{ id: string; numero: string | null; emissao: string | null; valor: number; outroMes: boolean }>;
+  status: PedidoStatus;
+  observacao: string | null;
+  nota: string | null;
 }
 
 export interface OrderWithoutInvoice {
@@ -37,38 +60,37 @@ export interface OrderWithoutInvoice {
   nota: string | null;
 }
 
-export interface OrderWithInvoice {
-  pedidoId: string;
-  pedido: string | null;
-  cliente: string | null;
-  dataPedido: string | null;
-  venda: number;
-  custo: number;
-  margem: number;
-  margemPct: number | null;
-  notas: string[];
-  divergente: boolean;
-}
-
 export interface FiscalOverview {
   month: string;
   config: { startDate: string; staleDays: number };
   relinked: number;
+  /** Prazo do fechamento do mês = fim do mês + N dias (tempo de fabricação). */
+  fechamento: { prazo: string; prazoPassou: boolean; pronto: boolean };
   totais: {
-    notasMes: number;
-    valorNotasMes: number;
+    pedidosMes: number;
+    vendaMes: number;
     pedidosComNota: number;
-    venda: number;
+    vendaComNota: number;
     custo: number;
     margem: number;
     margemPct: number | null;
+    coberturaPct: number | null;
+    aguardando: number;
+    valorAguardando: number;
+    semNotaMes: number;
+    valorSemNotaMes: number;
+    dispensados: number;
     notasAValidar: number;
     pedidosSemNota: number;
     valorPedidosSemNota: number;
+    notasMes: number;
+    valorNotasMes: number;
+    notasDePedidosAnteriores: number;
+    valorNotasDePedidosAnteriores: number;
   };
+  pedidosDoMes: MonthOrder[];
   notasAValidar: FiscalInvoiceRow[];
   pedidosSemNota: OrderWithoutInvoice[];
-  pedidosComNota: OrderWithInvoice[];
   notasDoMes: FiscalInvoiceRow[];
 }
 
@@ -95,8 +117,8 @@ export interface OrderOption {
 
 /** Fechamento de faturas (SÓ o dono da conta — a API recusa os demais). */
 export const fiscalCloseService = {
-  async overview(month: string): Promise<FiscalOverview> {
-    const { data } = await api.get('/fiscal-close/overview', { params: { month } });
+  async overview(month: string, pendencias: 'mes' | 'todas' = 'mes'): Promise<FiscalOverview> {
+    const { data } = await api.get('/fiscal-close/overview', { params: { month, pendencias } });
     return unwrap(data);
   },
   async upload(file: File): Promise<UploadReport> {
