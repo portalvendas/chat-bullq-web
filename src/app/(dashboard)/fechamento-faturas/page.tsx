@@ -62,6 +62,7 @@ type Tab = 'pedidos' | 'validar' | 'semNota' | 'notas';
 
 const PED_STATUS: Record<PedidoStatus, { label: string; cls: string }> = {
   com_nota: { label: 'Com nota', cls: 'bg-emerald-50 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-400' },
+  parcial: { label: 'Faturamento parcial', cls: 'bg-violet-50 text-violet-700 dark:bg-violet-500/10 dark:text-violet-400' },
   conferir: { label: 'Nota a conferir', cls: 'bg-amber-50 text-amber-700 dark:bg-amber-500/10 dark:text-amber-400' },
   aguardando: { label: 'Aguardando nota', cls: 'bg-sky-50 text-sky-700 dark:bg-sky-500/10 dark:text-sky-400' },
   sem_nota: { label: 'Sem nota', cls: 'bg-red-50 text-red-700 dark:bg-red-500/10 dark:text-red-400' },
@@ -136,8 +137,8 @@ function Fechamento() {
   });
 
   const reviewOrder = useMutation({
-    mutationFn: (v: { id: string; noInvoiceNeeded?: boolean; nota?: string | null }) =>
-      fiscalCloseService.reviewOrder(v.id, { noInvoiceNeeded: v.noInvoiceNeeded, nota: v.nota }),
+    mutationFn: (v: { id: string; noInvoiceNeeded?: boolean; nota?: string | null; invoicingComplete?: boolean | null }) =>
+      fiscalCloseService.reviewOrder(v.id, { noInvoiceNeeded: v.noInvoiceNeeded, nota: v.nota, invoicingComplete: v.invoicingComplete }),
     onSuccess: () => {
       toast.success('Pedido atualizado');
       refresh();
@@ -277,8 +278,8 @@ function Fechamento() {
               {data.fechamento.pronto
                 ? 'pronto para fechar — todos os pedidos têm nota ou foram justificados.'
                 : data.fechamento.prazoPassou
-                  ? `prazo de faturamento encerrado em ${dia(data.fechamento.prazo)} — ${t.semNotaMes + t.aguardando} pedido(s) ainda sem nota.`
-                  : `aguardando faturamento até ${dia(data.fechamento.prazo)} (fim do mês + ${data.config.staleDays} dias) · ${t.aguardando} pedido(s) dentro do prazo.`}
+                  ? `prazo de faturamento encerrado em ${dia(data.fechamento.prazo)} — ${t.semNotaMes + t.aguardando} pedido(s) sem nota${t.parciais ? ` e ${t.parciais} com faturamento parcial` : ''}.`
+                  : `aguardando faturamento até ${dia(data.fechamento.prazo)} (fim do mês + ${data.config.staleDays} dias) · ${t.aguardando} pedido(s) dentro do prazo${t.parciais ? ` · ${t.parciais} com faturamento parcial` : ''}.`}
             </span>
           </div>
         )}
@@ -301,9 +302,9 @@ function Fechamento() {
               strong
             />
             <Kpi
-              label="Sem nota / aguardando"
-              value={`${t.semNotaMes} / ${t.aguardando}`}
-              hint={`${brl(t.valorSemNotaMes)} sem nota · ${brl(t.valorAguardando)} no prazo`}
+              label="Sem nota / aguardando / parcial"
+              value={`${t.semNotaMes} / ${t.aguardando} / ${t.parciais}`}
+              hint={`${brl(t.valorSemNotaMes)} sem nota · ${brl(t.valorAguardando)} no prazo${t.parciais ? ` · ${brl(t.valorParciais)} parcial (fora da margem)` : ''}`}
               warn={t.semNotaMes > 0}
             />
             <Kpi
@@ -349,7 +350,7 @@ function Fechamento() {
             {tab === 'pedidos' && (
               <div>
                 <div className="flex flex-wrap gap-1.5 border-b border-zinc-100 p-3 dark:border-zinc-800">
-                  {(['todos', 'com_nota', 'conferir', 'aguardando', 'sem_nota', 'dispensado'] as const).map((k) => {
+                  {(['todos', 'com_nota', 'parcial', 'conferir', 'aguardando', 'sem_nota', 'dispensado'] as const).map((k) => {
                     const n = k === 'todos' ? data.pedidosDoMes.length : data.pedidosDoMes.filter((p) => p.status === k).length;
                     return (
                       <button
@@ -378,6 +379,7 @@ function Fechamento() {
                     const nota = value ? window.prompt('Por que este pedido não precisa de nota do fornecedor? (opcional)', '') : '';
                     if (nota !== null) reviewOrder.mutate({ id: p.pedidoId, noInvoiceNeeded: value, nota: value ? nota : undefined });
                   }}
+                  onInvoicing={(p, value) => reviewOrder.mutate({ id: p.pedidoId, invoicingComplete: value })}
                 />
               </div>
             )}
@@ -827,19 +829,26 @@ function MonthOrdersTable({
   onView,
   onNote,
   onNoInvoice,
+  onInvoicing,
 }: {
   rows: MonthOrder[];
   month: string;
   onView: (invoiceId: string) => void;
   onNote: (p: MonthOrder) => void;
   onNoInvoice: (p: MonthOrder, value: boolean) => void;
+  /** true = faturamento completo; false = aguardar outra nota; null = automático. */
+  onInvoicing: (p: MonthOrder, value: boolean | null) => void;
 }) {
+  // Margem do total: só pedidos com faturamento completo (parcial fica de fora).
   const total = rows.reduce(
-    (a, p) => ({
-      venda: a.venda + p.venda,
-      custo: a.custo + (p.custo ?? 0),
-      vendaComNota: a.vendaComNota + (p.custo != null ? p.venda : 0),
-    }),
+    (a, p) => {
+      const conta = p.custo != null && !p.margemProvisoria;
+      return {
+        venda: a.venda + p.venda,
+        custo: a.custo + (conta ? (p.custo ?? 0) : 0),
+        vendaComNota: a.vendaComNota + (conta ? p.venda : 0),
+      };
+    },
     { venda: 0, custo: 0, vendaComNota: 0 },
   );
   const margemPct = total.vendaComNota > 0 ? ((total.vendaComNota - total.custo) / total.vendaComNota) * 100 : null;
@@ -908,12 +917,28 @@ function MonthOrdersTable({
                   </div>
                 ))
               )}
+              {p.faturamento && p.faturamento.itensPedido != null && (
+                <div
+                  className={`mt-0.5 text-[11px] ${p.faturamento.status === 'parcial' ? 'text-violet-600 dark:text-violet-400' : 'text-zinc-400'}`}
+                  title="Soma das quantidades dos itens das notas × itens do pedido no Tiny"
+                >
+                  {p.faturamento.itensNotas.toLocaleString('pt-BR')} de {p.faturamento.itensPedido.toLocaleString('pt-BR')} itens faturados
+                </div>
+              )}
             </td>
             <td className="px-2 py-2.5 text-right tabular-nums">{brl(p.venda)}</td>
             <td className="px-2 py-2.5 text-right tabular-nums text-zinc-500">{p.custo != null ? brl(p.custo) : '—'}</td>
-            <td className="px-2 py-2.5 text-right font-medium tabular-nums">{p.margem != null ? brl(p.margem) : '—'}</td>
-            <td className={`px-2 py-2.5 text-right font-semibold tabular-nums ${pctCls(p.margemPct)}`}>
+            <td
+              className={`px-2 py-2.5 text-right font-medium tabular-nums ${p.margemProvisoria ? 'italic text-zinc-400' : ''}`}
+              title={p.margemProvisoria ? 'Margem provisória: faltam notas deste pedido (fora da margem do mês)' : undefined}
+            >
+              {p.margem != null ? brl(p.margem) : '—'}
+            </td>
+            <td
+              className={`px-2 py-2.5 text-right font-semibold tabular-nums ${p.margemProvisoria ? 'italic text-zinc-400' : pctCls(p.margemPct)}`}
+            >
               {p.margemPct != null ? `${p.margemPct.toLocaleString('pt-BR')}%` : '—'}
+              {p.margemProvisoria && <div className="text-[10px] font-normal not-italic">provisória</div>}
             </td>
             <td className="px-4 py-2.5 text-right">
               <span className={`inline-block rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${PED_STATUS[p.status].cls}`}>
@@ -922,6 +947,36 @@ function MonthOrdersTable({
               </span>
               {p.observacao && <div className="mt-0.5 text-[11px] text-zinc-500">{p.observacao}</div>}
               {p.nota && <div className="mt-0.5 text-[11px] text-zinc-500">Sua nota: {p.nota}</div>}
+              {p.faturamento && (
+                <div className="mt-1 flex flex-wrap justify-end gap-1">
+                  {p.faturamento.status === 'parcial' ? (
+                    <button
+                      className={btnGhost}
+                      title="A fábrica já faturou tudo (ex.: agrupou itens numa nota): entra na margem do mês"
+                      onClick={() => onInvoicing(p, true)}
+                    >
+                      Faturamento completo
+                    </button>
+                  ) : (
+                    <button
+                      className={btnGhost}
+                      title="Ainda falta nota da fábrica para este pedido: sai da margem do mês até completar"
+                      onClick={() => onInvoicing(p, false)}
+                    >
+                      Aguardar outra nota
+                    </button>
+                  )}
+                  {p.faturamento.origem === 'manual' && (
+                    <button
+                      className={btnGhost}
+                      title="Volta a decidir pelos itens do pedido × itens das notas"
+                      onClick={() => onInvoicing(p, null)}
+                    >
+                      Automático
+                    </button>
+                  )}
+                </div>
+              )}
               {(p.status === 'aguardando' || p.status === 'sem_nota' || p.status === 'dispensado') && (
                 <div className="mt-1 flex justify-end gap-1">
                   <button className={btnGhost} onClick={() => onNote(p)}>
@@ -948,7 +1003,9 @@ function MonthOrdersTable({
             <td className={`px-2 py-2.5 text-right tabular-nums ${pctCls(margemPct)}`}>
               {margemPct != null ? `${(Math.round(margemPct * 10) / 10).toLocaleString('pt-BR')}%` : '—'}
             </td>
-            <td className="px-4 py-2.5 text-right text-[11px] font-normal text-zinc-400">margem sobre pedidos com nota</td>
+            <td className="px-4 py-2.5 text-right text-[11px] font-normal text-zinc-400">
+              custo e margem só de pedidos com faturamento completo
+            </td>
           </tr>
         </tfoot>
       )}

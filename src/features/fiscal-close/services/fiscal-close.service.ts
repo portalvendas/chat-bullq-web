@@ -25,7 +25,20 @@ export interface FiscalInvoiceRow {
   pedido: { id: string; numero: string | null; cliente: string | null; valor: number; data: string | null; situacao: string | null } | null;
 }
 
-export type PedidoStatus = 'com_nota' | 'conferir' | 'aguardando' | 'sem_nota' | 'dispensado';
+export type PedidoStatus = 'com_nota' | 'parcial' | 'conferir' | 'aguardando' | 'sem_nota' | 'dispensado';
+
+/**
+ * Faturamento do pedido pela fábrica (pode vir em várias notas):
+ * itens do pedido no Tiny × soma das quantidades das notas vinculadas.
+ * origem: 'itens' (automático), 'manual' (você marcou) ou 'sem_itens'
+ * (itens do pedido ainda não lidos — considerado completo).
+ */
+export interface Faturamento {
+  status: 'completo' | 'parcial';
+  origem: 'manual' | 'itens' | 'sem_itens';
+  itensPedido: number | null;
+  itensNotas: number;
+}
 
 /** Pedido criado no mês × nota(s) do fornecedor (qualquer mês de emissão). */
 export interface MonthOrder {
@@ -42,6 +55,10 @@ export interface MonthOrder {
   margemPct: number | null;
   notas: Array<{ id: string; numero: string | null; emissao: string | null; valor: number; outroMes: boolean }>;
   status: PedidoStatus;
+  /** null = pedido sem nota. */
+  faturamento: Faturamento | null;
+  /** Faturamento parcial: margem só com as notas que chegaram (fora da margem do mês). */
+  margemProvisoria: boolean;
   observacao: string | null;
   nota: string | null;
 }
@@ -77,6 +94,9 @@ export interface FiscalOverview {
     coberturaPct: number | null;
     aguardando: number;
     valorAguardando: number;
+    /** Pedidos com faturamento parcial (fora da margem até completar). */
+    parciais: number;
+    valorParciais: number;
     semNotaMes: number;
     valorSemNotaMes: number;
     dispensados: number;
@@ -206,7 +226,10 @@ export interface FiscalInvoiceDetail extends Omit<FiscalInvoiceRow, 'pedido'> {
     margemPct: number | null;
     /** O nome escrito na nota confere com o cliente do pedido? null = sem dado. */
     nomeConfere: boolean | null;
-    notasDoPedido: Array<{ id: string; numero: string | null; emissao: string | null; valor: number; atual: boolean }>;
+    notasDoPedido: Array<{ id: string; numero: string | null; emissao: string | null; valor: number; atual: boolean; itens: number }>;
+    faturamento: Faturamento | null;
+    /** Itens do pedido no Tiny (null = ainda não lidos). */
+    itensPedido: Array<{ descricao: string | null; sku: string | null; quantidade: number }> | null;
   } | null;
   nfe: NfeDetail | null;
   erroLeitura: string | null;
@@ -233,7 +256,11 @@ export const fiscalCloseService = {
   async reviewInvoice(invoiceId: string, acao: 'confirmar' | 'ignorar' | 'reabrir', nota?: string | null): Promise<void> {
     await api.patch(`/fiscal-close/invoices/${invoiceId}/review`, { acao, nota });
   },
-  async reviewOrder(tinyDocumentId: string, body: { noInvoiceNeeded?: boolean; nota?: string | null }): Promise<void> {
+  /** invoicingComplete: true = faturamento completo; false = aguardar outra nota; null = automático. */
+  async reviewOrder(
+    tinyDocumentId: string,
+    body: { noInvoiceNeeded?: boolean; nota?: string | null; invoicingComplete?: boolean | null },
+  ): Promise<void> {
     await api.patch(`/fiscal-close/orders/${tinyDocumentId}/review`, body);
   },
   async searchOrders(q: string): Promise<OrderOption[]> {

@@ -290,10 +290,58 @@ function InvoiceBody({ d }: { d: FiscalInvoiceDetail }) {
               <span key={x.id}>
                 {i > 0 && ' · '}
                 <span className={x.atual ? 'font-semibold text-zinc-800 dark:text-zinc-100' : ''}>
-                  NF {x.numero ?? '—'} ({dia(x.emissao)}, {brl(x.valor)}){x.atual ? ' ← esta' : ''}
+                  NF {x.numero ?? '—'} ({dia(x.emissao)}, {brl(x.valor)}, {qtd(x.itens)} itens){x.atual ? ' ← esta' : ''}
                 </span>
               </span>
             ))}
+          </div>
+        )}
+        {c?.faturamento && (
+          <div
+            className={`mt-3 rounded-lg border p-3 text-xs ${
+              c.faturamento.status === 'parcial'
+                ? 'border-violet-200 bg-violet-50 text-violet-800 dark:border-violet-900/50 dark:bg-violet-500/10 dark:text-violet-300'
+                : 'border-zinc-200 text-zinc-600 dark:border-zinc-800 dark:text-zinc-300'
+            }`}
+          >
+            <div>
+              Faturamento do pedido: <b>{c.faturamento.status === 'parcial' ? 'parcial' : 'completo'}</b>
+              {c.faturamento.itensPedido != null
+                ? ` — ${qtd(c.faturamento.itensNotas)} de ${qtd(c.faturamento.itensPedido)} itens já nas notas`
+                : ''}
+              {c.faturamento.origem === 'manual'
+                ? ' (marcado por você)'
+                : c.faturamento.origem === 'sem_itens'
+                  ? ' (itens do pedido não encontrados no Tiny — considerado completo)'
+                  : ''}
+              {c.faturamento.status === 'parcial' && '. A margem fica fora do fechamento do mês até as outras notas chegarem.'}
+            </div>
+            {c.itensPedido && c.itensPedido.length > 0 && (
+              <div className="mt-2 grid gap-3 sm:grid-cols-2">
+                <div>
+                  <div className="mb-1 text-[10px] font-semibold uppercase tracking-wide opacity-70">Itens do pedido (Tiny)</div>
+                  <ul className="space-y-0.5">
+                    {c.itensPedido.map((it, i) => (
+                      <li key={i}>
+                        <span className="tabular-nums">{qtd(it.quantidade)}×</span> {it.descricao ?? '—'}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+                {n && n.itens.length > 0 && (
+                  <div>
+                    <div className="mb-1 text-[10px] font-semibold uppercase tracking-wide opacity-70">Itens desta nota</div>
+                    <ul className="space-y-0.5">
+                      {n.itens.map((it) => (
+                        <li key={it.n}>
+                          <span className="tabular-nums">{qtd(it.quantidade)}×</span> {it.descricao ?? '—'}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         )}
         {d.nota && <div className="mt-2 text-xs text-zinc-500">Sua nota: {d.nota}</div>}
