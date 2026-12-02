@@ -159,7 +159,7 @@ function Comissoes() {
 
   return (
     <div className="h-full overflow-y-auto">
-      <div className="mx-auto w-full max-w-6xl space-y-6 p-6">
+      <div className="mx-auto w-full max-w-7xl space-y-6 p-6">
         {/* Cabeçalho */}
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
@@ -238,19 +238,19 @@ function Comissoes() {
             <div className="p-8 text-center text-sm text-zinc-400">Nenhuma venda nem regra para este mês.</div>
           ) : (
             <div className="overflow-x-auto">
-              <table className="w-full text-sm">
-                <thead className="text-left text-[11px] uppercase tracking-wide text-zinc-400">
+              <table className="w-full text-[13px]">
+                <thead className="whitespace-nowrap text-left text-[10px] uppercase tracking-wide text-zinc-400">
                   <tr>
-                    <th className="px-4 py-2 font-medium">Vendedor</th>
+                    <th className="px-3 py-2 font-medium">Vendedor</th>
                     <th className="px-2 py-2 text-right font-medium">Pedidos</th>
                     <th className="px-2 py-2 text-right font-medium">Vendido</th>
                     <th className="px-2 py-2 text-right font-medium">Frete</th>
                     <th className="px-2 py-2 text-right font-medium" title="Valor vendido − Frete">Base</th>
-                    <th className="px-2 py-2 text-right font-medium">Meta do mês</th>
-                    <th className="px-2 py-2 font-medium">Atingimento</th>
+                    <th className="px-2 py-2 text-right font-medium" title="Meta do mês">Meta</th>
+                    <th className="px-2 py-2 font-medium" title="Atingimento da meta">Ating.</th>
                     <th className="px-2 py-2 text-right font-medium">Fixo</th>
                     <th className="px-2 py-2 text-right font-medium">Variável</th>
-                    <th className="px-4 py-2 text-right font-medium">Comissão</th>
+                    <th className="px-3 py-2 text-right font-medium">Comissão</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -362,15 +362,15 @@ function ReportRow({
   const bar = Math.min(100, Math.round((ating ?? 0) * 100));
   return (
     <tr className="border-t border-zinc-100 dark:border-zinc-800">
-      <td className="px-4 py-2.5">
-        <div className="font-medium text-zinc-800 dark:text-zinc-100">{r.vendedor}</div>
+      <td className="min-w-[140px] px-3 py-2.5">
+        <div className="font-medium leading-tight text-zinc-800 dark:text-zinc-100">{r.vendedor}</div>
         {r.fretePendente > 0 && <div className="text-[11px] text-amber-600">{r.fretePendente} a apurar no Tiny</div>}
       </td>
       <td className="px-2 py-2.5 text-right tabular-nums">{r.pedidos}</td>
-      <td className="px-2 py-2.5 text-right tabular-nums">{brl(r.bruto)}</td>
-      <td className="px-2 py-2.5 text-right tabular-nums text-zinc-500">{brl(r.frete)}</td>
-      <td className="px-2 py-2.5 text-right font-medium tabular-nums">{brl(r.vendas)}</td>
-      <td className="px-2 py-2.5 text-right">
+      <td className="whitespace-nowrap px-2 py-2.5 text-right tabular-nums">{brl(r.bruto)}</td>
+      <td className="whitespace-nowrap px-2 py-2.5 text-right tabular-nums text-zinc-500">{brl(r.frete)}</td>
+      <td className="whitespace-nowrap px-2 py-2.5 text-right font-medium tabular-nums">{brl(r.vendas)}</td>
+      <td className="whitespace-nowrap px-2 py-2.5 text-right">
         {c ? (
           goalTxt != null ? (
             <input
@@ -404,18 +404,18 @@ function ReportRow({
       </td>
       <td className="px-2 py-2.5">
         {c ? (
-          <div className="flex items-center gap-2">
-            <div className="h-1.5 w-24 overflow-hidden rounded-full bg-zinc-100 dark:bg-zinc-800">
+          <div className="w-16">
+            <span className={`text-xs font-medium tabular-nums ${c.bateuMeta ? 'text-emerald-600' : 'text-zinc-500'}`}>{pct(ating)}</span>
+            <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-zinc-100 dark:bg-zinc-800">
               <div className={`h-full ${c.bateuMeta ? 'bg-emerald-500' : 'bg-amber-400'}`} style={{ width: `${bar}%` }} />
             </div>
-            <span className={`text-xs tabular-nums ${c.bateuMeta ? 'text-emerald-600' : 'text-zinc-500'}`}>{pct(ating)}</span>
           </div>
         ) : null}
       </td>
-      <td className="px-2 py-2.5 text-right tabular-nums">{c ? brl(c.fixo) : ''}</td>
-      <td className="px-2 py-2.5 text-right tabular-nums">{c ? brl(c.variavel) : ''}</td>
-      <td className="px-4 py-2.5 text-right">
-        <div className="flex items-center justify-end gap-2">
+      <td className="whitespace-nowrap px-2 py-2.5 text-right tabular-nums">{c ? brl(c.fixo) : ''}</td>
+      <td className="whitespace-nowrap px-2 py-2.5 text-right tabular-nums">{c ? brl(c.variavel) : ''}</td>
+      <td className="whitespace-nowrap px-3 py-2.5 text-right">
+        <div className="flex items-center justify-end gap-1.5">
           {c ? (
             <span className="font-semibold tabular-nums text-zinc-900 dark:text-zinc-100">{brl(c.total)}</span>
           ) : r.temRegra ? (
