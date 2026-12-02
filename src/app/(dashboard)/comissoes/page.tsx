@@ -363,29 +363,7 @@ function ReportRow({
   return (
     <tr className="border-t border-zinc-100 dark:border-zinc-800">
       <td className="px-4 py-2.5">
-        <div className="flex items-center gap-1.5">
-          <span className="font-medium text-zinc-800 dark:text-zinc-100">{r.vendedor}</span>
-          {r.pedidos > 0 && (
-            <button
-              type="button"
-              disabled={downloading}
-              onClick={async () => {
-                setDownloading(true);
-                try {
-                  await onDownload();
-                } finally {
-                  setDownloading(false);
-                }
-              }}
-              title="Baixar relatório de vendas do vendedor (pedidos, ticket médio, meta × atingido e comissão)"
-              aria-label={`Baixar relatório de vendas de ${r.vendedor}`}
-              className="inline-flex items-center gap-1 rounded-md border border-zinc-200 px-1.5 py-0.5 text-[11px] font-medium text-zinc-600 hover:bg-zinc-50 hover:text-primary disabled:opacity-50 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800"
-            >
-              {downloading ? <Loader2 className="h-3 w-3 animate-spin" /> : <Download className="h-3 w-3" />}
-              Relatório
-            </button>
-          )}
-        </div>
+        <div className="font-medium text-zinc-800 dark:text-zinc-100">{r.vendedor}</div>
         {r.fretePendente > 0 && <div className="text-[11px] text-amber-600">{r.fretePendente} a apurar no Tiny</div>}
       </td>
       <td className="px-2 py-2.5 text-right tabular-nums">{r.pedidos}</td>
@@ -437,17 +415,38 @@ function ReportRow({
       <td className="px-2 py-2.5 text-right tabular-nums">{c ? brl(c.fixo) : ''}</td>
       <td className="px-2 py-2.5 text-right tabular-nums">{c ? brl(c.variavel) : ''}</td>
       <td className="px-4 py-2.5 text-right">
-        {c ? (
-          <span className="font-semibold tabular-nums text-zinc-900 dark:text-zinc-100">{brl(c.total)}</span>
-        ) : r.temRegra ? (
-          <span className="text-xs text-zinc-400">regra inativa</span>
-        ) : r.vendedor === 'Sem vendedor' ? (
-          <span className="text-xs text-zinc-400">sem vendedor no pedido</span>
-        ) : (
-          <button onClick={onCreateRule} className="text-xs font-medium text-primary hover:underline">
-            + criar regra
-          </button>
-        )}
+        <div className="flex items-center justify-end gap-2">
+          {c ? (
+            <span className="font-semibold tabular-nums text-zinc-900 dark:text-zinc-100">{brl(c.total)}</span>
+          ) : r.temRegra ? (
+            <span className="text-xs text-zinc-400">regra inativa</span>
+          ) : r.vendedor === 'Sem vendedor' ? (
+            <span className="text-xs text-zinc-400">sem vendedor no pedido</span>
+          ) : (
+            <button onClick={onCreateRule} className="text-xs font-medium text-primary hover:underline">
+              + criar regra
+            </button>
+          )}
+          {r.pedidos > 0 && (
+            <button
+              type="button"
+              disabled={downloading}
+              onClick={async () => {
+                setDownloading(true);
+                try {
+                  await onDownload();
+                } finally {
+                  setDownloading(false);
+                }
+              }}
+              title="Baixar relatório de vendas do vendedor (pedidos, ticket médio, meta × atingido e comissão)"
+              aria-label={`Baixar relatório de vendas de ${r.vendedor}`}
+              className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-zinc-200 text-zinc-500 hover:bg-zinc-50 hover:text-primary disabled:opacity-50 dark:border-zinc-700 dark:text-zinc-400 dark:hover:bg-zinc-800"
+            >
+              {downloading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />}
+            </button>
+          )}
+        </div>
       </td>
     </tr>
   );
