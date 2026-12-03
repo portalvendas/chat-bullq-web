@@ -316,7 +316,47 @@ function InvoiceBody({ d }: { d: FiscalInvoiceDetail }) {
                   : ''}
               {c.faturamento.status === 'parcial' && '. A margem fica fora do fechamento do mês até as outras notas chegarem.'}
             </div>
-            {c.itensPedido && c.itensPedido.length > 0 && (
+            {c.itensConferencia && c.itensConferencia.itens.length > 0 ? (
+              <div className="mt-2 overflow-x-auto">
+                <table className="w-full min-w-[480px] text-xs">
+                  <thead className="text-left text-[10px] uppercase tracking-wide opacity-70">
+                    <tr>
+                      <th className="py-1 pr-2 font-semibold">Item do pedido (Tiny)</th>
+                      <th className="px-2 py-1 text-right font-semibold">Pedido</th>
+                      <th className="px-2 py-1 text-right font-semibold">Faturado</th>
+                      <th className="px-2 py-1 font-semibold">Notas</th>
+                      <th className="py-1 pl-2 text-right font-semibold">Situação</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {c.itensConferencia.itens.map((it, i) => (
+                      <tr key={i} className="border-t border-black/5 dark:border-white/10">
+                        <td className="py-1 pr-2">{it.descricao ?? '—'}</td>
+                        <td className="px-2 py-1 text-right tabular-nums">{qtd(it.pedido)}</td>
+                        <td className="px-2 py-1 text-right tabular-nums">{qtd(it.faturado)}</td>
+                        <td className="px-2 py-1">{it.notas.length ? it.notas.map((x) => `NF ${x}`).join(', ') : '—'}</td>
+                        <td className="py-1 pl-2 text-right">
+                          {it.falta > 0 ? (
+                            <span className="font-semibold text-violet-700 dark:text-violet-300">falta {qtd(it.falta)}</span>
+                          ) : (
+                            <span className="text-emerald-600 dark:text-emerald-400">✔ faturado</span>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+                {c.itensConferencia.naoIdentificados.length > 0 && (
+                  <div className="mt-2 rounded bg-amber-50 p-2 text-amber-800 dark:bg-amber-500/10 dark:text-amber-300">
+                    <b>Itens das notas não reconhecidos no pedido</b> (a descrição da fábrica é diferente — a conferência item a item
+                    é aproximada):{' '}
+                    {c.itensConferencia.naoIdentificados
+                      .map((x) => `${qtd(x.quantidade)}× ${x.descricao ?? 'item'}${x.nota ? ` (NF ${x.nota})` : ''}`)
+                      .join(' · ')}
+                  </div>
+                )}
+              </div>
+            ) : c.itensPedido && c.itensPedido.length > 0 ? (
               <div className="mt-2 grid gap-3 sm:grid-cols-2">
                 <div>
                   <div className="mb-1 text-[10px] font-semibold uppercase tracking-wide opacity-70">Itens do pedido (Tiny)</div>
@@ -341,7 +381,7 @@ function InvoiceBody({ d }: { d: FiscalInvoiceDetail }) {
                   </div>
                 )}
               </div>
-            )}
+            ) : null}
           </div>
         )}
         {d.nota && <div className="mt-2 text-xs text-zinc-500">Sua nota: {d.nota}</div>}

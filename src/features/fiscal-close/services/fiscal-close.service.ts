@@ -23,6 +23,55 @@ export interface FiscalInvoiceRow {
   /** Mês (AAAA-MM) do pedido vinculado. */
   mesPedido?: string | null;
   pedido: { id: string; numero: string | null; cliente: string | null; valor: number; data: string | null; situacao: string | null } | null;
+  /** Pedidos sugeridos (só em "Notas a validar", para notas sem vínculo). */
+  sugestoes?: Sugestao[];
+}
+
+/** Pedido sugerido para uma nota, com a pontuação e os motivos. */
+export interface Sugestao {
+  pedidoId: string;
+  numero: string | null;
+  cliente: string | null;
+  data: string | null;
+  valor: number;
+  empresa: string | null;
+  parcial: boolean;
+  score: number;
+  motivos: string[];
+}
+
+export interface ItemFaltando {
+  descricao: string | null;
+  quantidade: number;
+}
+
+/** Conferência item a item: itens do pedido × itens das notas. */
+export interface ConferenciaItens {
+  itens: Array<{ descricao: string | null; sku: string | null; pedido: number; faturado: number; falta: number; notas: string[] }>;
+  naoIdentificados: Array<{ descricao: string | null; quantidade: number; nota: string | null }>;
+  /** Todos os itens das notas foram reconhecidos no pedido. */
+  confiavel: boolean;
+}
+
+/** Pedido com faturamento parcial (fila de todos os meses). */
+export interface PartialOrder {
+  pedidoId: string;
+  pedido: string | null;
+  empresa: string | null;
+  cliente: string | null;
+  vendedor: string | null;
+  data: string | null;
+  venda: number;
+  custo: number;
+  notas: Array<{ id: string; numero: string | null; emissao: string | null; valor: number }>;
+  faturamento: Faturamento;
+  itensFaltando: ItemFaltando[] | null;
+  ultimaNota: string | null;
+  diasUltimaNota: number | null;
+  /** Sem nota nova há N+ dias: cobrar a fábrica. */
+  atrasado: boolean;
+  observacao: string;
+  nota: string | null;
 }
 
 export type PedidoStatus = 'com_nota' | 'parcial' | 'conferir' | 'aguardando' | 'sem_nota' | 'dispensado';
@@ -57,6 +106,8 @@ export interface MonthOrder {
   status: PedidoStatus;
   /** null = pedido sem nota. */
   faturamento: Faturamento | null;
+  /** O que falta faturar, item a item (null = não deu para conferir item a item). */
+  itensFaltando: ItemFaltando[] | null;
   /** Faturamento parcial: margem só com as notas que chegaram (fora da margem do mês). */
   margemProvisoria: boolean;
   observacao: string | null;
@@ -101,6 +152,8 @@ export interface FiscalOverview {
     valorSemNotaMes: number;
     dispensados: number;
     notasAValidar: number;
+    parciaisTodos: number;
+    parciaisAtrasados: number;
     pedidosSemNota: number;
     valorPedidosSemNota: number;
     notasMes: number;
@@ -112,6 +165,10 @@ export interface FiscalOverview {
   notasAValidar: FiscalInvoiceRow[];
   pedidosSemNota: OrderWithoutInvoice[];
   notasDoMes: FiscalInvoiceRow[];
+  /** Faturamento parcial de todos os meses (mais atrasados primeiro). */
+  parciais: PartialOrder[];
+  /** Dias sem nota nova para destacar um parcial como atrasado. */
+  parcialAlertaDias: number;
 }
 
 export interface UploadReport {
@@ -230,6 +287,7 @@ export interface FiscalInvoiceDetail extends Omit<FiscalInvoiceRow, 'pedido'> {
     faturamento: Faturamento | null;
     /** Itens do pedido no Tiny (null = ainda não lidos). */
     itensPedido: Array<{ descricao: string | null; sku: string | null; quantidade: number }> | null;
+    itensConferencia: ConferenciaItens | null;
   } | null;
   nfe: NfeDetail | null;
   erroLeitura: string | null;
@@ -273,6 +331,10 @@ export const fiscalCloseService = {
   },
   async invoice(invoiceId: string): Promise<FiscalInvoiceDetail> {
     const { data } = await api.get(`/fiscal-close/invoices/${invoiceId}`);
+    return unwrap(data);
+  },
+  async suggestions(invoiceId: string): Promise<Sugestao[]> {
+    const { data } = await api.get(`/fiscal-close/invoices/${invoiceId}/suggestions`);
     return unwrap(data);
   },
   async downloadXml(invoiceId: string): Promise<Blob> {

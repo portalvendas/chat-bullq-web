@@ -36,6 +36,8 @@ import {
   type InvoiceStatus,
   type MonthOrder,
   type PedidoStatus,
+  type PartialOrder,
+  type Sugestao,
   type OrderOption,
   type UploadReport,
 } from '@/features/fiscal-close/services/fiscal-close.service';
@@ -58,7 +60,7 @@ const STATUS: Record<InvoiceStatus, { label: string; cls: string }> = {
   ignorada: { label: 'Ignorada', cls: 'bg-zinc-100 text-zinc-500 dark:bg-zinc-800 dark:text-zinc-400' },
 };
 
-type Tab = 'pedidos' | 'validar' | 'semNota' | 'notas';
+type Tab = 'pedidos' | 'parciais' | 'validar' | 'semNota' | 'notas';
 
 const PED_STATUS: Record<PedidoStatus, { label: string; cls: string }> = {
   com_nota: { label: 'Com nota', cls: 'bg-emerald-50 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-400' },
@@ -136,6 +138,16 @@ function Fechamento() {
     onError: (e: any) => toast.error(e?.response?.data?.message || 'Falha ao atualizar a nota'),
   });
 
+  /** Vínculo em 1 clique a partir de uma sugestão. */
+  const quickLink = useMutation({
+    mutationFn: (v: { invoiceId: string; s: Sugestao }) => fiscalCloseService.link(v.invoiceId, v.s.pedidoId),
+    onSuccess: (_r, v) => {
+      toast.success(`Nota vinculada ao pedido #${v.s.numero}`);
+      refresh();
+    },
+    onError: (e: any) => toast.error(e?.response?.data?.message || 'Falha ao vincular'),
+  });
+
   const reviewOrder = useMutation({
     mutationFn: (v: { id: string; noInvoiceNeeded?: boolean; nota?: string | null; invoicingComplete?: boolean | null }) =>
       fiscalCloseService.reviewOrder(v.id, { noInvoiceNeeded: v.noInvoiceNeeded, nota: v.nota, invoicingComplete: v.invoicingComplete }),
@@ -174,6 +186,7 @@ function Fechamento() {
   const t = data?.totais;
   const tabs: Array<{ key: Tab; label: string; n?: number; warn?: boolean }> = [
     { key: 'pedidos', label: 'Pedidos do mês · venda × custo', n: t?.pedidosMes },
+    { key: 'parciais', label: 'Faturamento parcial (todos os meses)', n: t?.parciaisTodos, warn: !!t?.parciaisAtrasados },
     { key: 'validar', label: 'Notas a validar', n: t?.notasAValidar, warn: !!t?.notasAValidar },
     { key: 'semNota', label: `Sem nota ${data?.config.staleDays ?? 20}+ dias (todos os meses)`, n: t?.pedidosSemNota, warn: !!t?.pedidosSemNota },
     { key: 'notas', label: 'Fatura da fábrica (notas emitidas no mês)', n: t?.notasMes },
@@ -398,6 +411,8 @@ function Fechamento() {
                 empty="Nenhuma nota para validar."
                 onLink={setLinking}
                 onReview={(id, acao, nota) => review.mutate({ id, acao, nota })}
+                onQuickLink={(invoiceId, s) => quickLink.mutate({ invoiceId, s })}
+                linking={quickLink.isPending}
                 onXml={downloadXml}
                 onView={setViewing}
               />
@@ -409,8 +424,22 @@ function Fechamento() {
                 empty="Nenhuma nota com emissão neste mês."
                 onLink={setLinking}
                 onReview={(id, acao, nota) => review.mutate({ id, acao, nota })}
+                onQuickLink={(invoiceId, s) => quickLink.mutate({ invoiceId, s })}
+                linking={quickLink.isPending}
                 onXml={downloadXml}
                 onView={setViewing}
+              />
+            )}
+            {tab === 'parciais' && (
+              <PartialTable
+                rows={data.parciais}
+                alertaDias={data.parcialAlertaDias}
+                onView={setViewing}
+                onComplete={(p) => reviewOrder.mutate({ id: p.pedidoId, invoicingComplete: true })}
+                onNote={(p) => {
+                  const nota = window.prompt('Observação para este pedido:', p.nota ?? '');
+                  if (nota !== null) reviewOrder.mutate({ id: p.pedidoId, nota });
+                }}
               />
             )}
             {tab === 'semNota' && (
@@ -570,8 +599,13 @@ function InvoiceTable({
   onReview,
   onXml,
   onView,
+  onQuickLink,
+  linking,
 }: {
   rows: FiscalInvoiceRow[];
+  /** Vincula a nota ao pedido sugerido (1 clique). */
+  onQuickLink: (invoiceId: string, s: Sugestao) => void;
+  linking: boolean;
   /** Mês exibido (AAAA-MM): marca notas de pedidos de outro mês. */
   month: string;
   empty: string;
@@ -633,6 +667,32 @@ function InvoiceTable({
                   <div className="text-[11px] text-zinc-500">
                     {n.pedido.cliente ?? '—'} · {brl(n.pedido.valor)}
                   </div>
+                </div>
+              ) : n.sugestoes?.length ? (
+                <div className="space-y-1">
+                  {n.sugestoes.slice(0, 2).map((s, i) => (
+                    <div key={s.pedidoId} className={i > 0 ? 'opacity-75' : ''}>
+                      <div className="text-[10px] font-semibold uppercase tracking-wide text-primary">{i === 0 ? 'Sugestão' : 'Outra opção'}</div>
+                      <div className="flex items-center gap-1.5">
+                        <span className="font-medium">#{s.numero}</span>
+                        {s.parcial && (
+                          <span className="rounded bg-violet-50 px-1 text-[10px] text-violet-700 dark:bg-violet-500/10 dark:text-violet-400">parcial</span>
+                        )}
+                        <button
+                          className="ml-auto inline-flex items-center gap-1 rounded-md bg-primary px-1.5 py-0.5 text-[11px] font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50"
+                          disabled={linking}
+                          onClick={() => onQuickLink(n.id, s)}
+                          title={`Vincular a nota ao pedido #${s.numero}`}
+                        >
+                          <Link2 className="h-3 w-3" /> Vincular
+                        </button>
+                      </div>
+                      <div className="text-[11px] text-zinc-500">
+                        {s.cliente ?? '—'} · {brl(s.valor)}
+                      </div>
+                      <div className="text-[10px] text-zinc-400">{s.motivos.join(' · ')}</div>
+                    </div>
+                  ))}
                 </div>
               ) : (
                 <span className="text-zinc-400">—</span>
@@ -705,8 +765,12 @@ function LinkDialog({ invoice, onClose, onDone }: { invoice: FiscalInvoiceRow; o
     queryFn: () => fiscalCloseService.searchOrders(q),
     enabled: q.trim().length >= 2,
   });
+  const { data: sugestoes, isLoading: loadingSug } = useQuery({
+    queryKey: ['fiscal-close', 'suggestions', invoice.id],
+    queryFn: () => fiscalCloseService.suggestions(invoice.id),
+  });
   const link = useMutation({
-    mutationFn: (o: OrderOption | null) => fiscalCloseService.link(invoice.id, o?.id ?? null, nota),
+    mutationFn: (o: { id: string } | null) => fiscalCloseService.link(invoice.id, o?.id ?? null, nota),
     onSuccess: () => {
       toast.success('Vínculo salvo');
       onDone();
@@ -730,6 +794,37 @@ function LinkDialog({ invoice, onClose, onDone }: { invoice: FiscalInvoiceRow; o
           <button onClick={onClose} className="text-zinc-400 hover:text-zinc-700">
             <X className="h-4 w-4" />
           </button>
+        </div>
+        <div className="mt-4">
+          <div className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-zinc-500">Sugestões</div>
+          {loadingSug ? (
+            <div className="text-xs text-zinc-400">procurando pedidos parecidos…</div>
+          ) : !sugestoes?.length ? (
+            <div className="text-xs text-zinc-400">Nenhum pedido parecido. Busque abaixo pelo número ou cliente.</div>
+          ) : (
+            <div className="max-h-56 overflow-y-auto rounded-md border border-primary/20 bg-primary/5">
+              {sugestoes.map((s) => (
+                <button
+                  key={s.pedidoId}
+                  disabled={link.isPending}
+                  onClick={() => link.mutate({ id: s.pedidoId })}
+                  className="flex w-full items-start justify-between gap-2 border-b border-primary/10 px-3 py-2 text-left text-sm last:border-0 hover:bg-primary/10"
+                >
+                  <span>
+                    <b>#{s.numero}</b> · {s.cliente ?? '—'}
+                    {s.parcial && (
+                      <span className="ml-1 rounded bg-violet-100 px-1 text-[10px] text-violet-700 dark:bg-violet-500/20 dark:text-violet-300">parcial</span>
+                    )}
+                    <span className="block text-[11px] text-zinc-500">
+                      {dia(s.data)}
+                      {s.empresa ? ` · ${s.empresa}` : ''} · {s.motivos.join(' · ')}
+                    </span>
+                  </span>
+                  <span className="shrink-0 tabular-nums text-zinc-600 dark:text-zinc-300">{brl(s.valor)}</span>
+                </button>
+              ))}
+            </div>
+          )}
         </div>
         <div className="relative mt-4">
           <Search className="absolute left-2.5 top-2 h-4 w-4 text-zinc-400" />
@@ -925,6 +1020,7 @@ function MonthOrdersTable({
                   {p.faturamento.itensNotas.toLocaleString('pt-BR')} de {p.faturamento.itensPedido.toLocaleString('pt-BR')} itens faturados
                 </div>
               )}
+              {p.itensFaltando && p.itensFaltando.length > 0 && <FaltaList itens={p.itensFaltando} />}
             </td>
             <td className="px-2 py-2.5 text-right tabular-nums">{brl(p.venda)}</td>
             <td className="px-2 py-2.5 text-right tabular-nums text-zinc-500">{p.custo != null ? brl(p.custo) : '—'}</td>
@@ -1010,5 +1106,129 @@ function MonthOrdersTable({
         </tfoot>
       )}
     </table>
+  );
+}
+
+/** "Falta: 3× Nicho 40cm · 1× Painel" (lista curta; o resto no tooltip). */
+function FaltaList({ itens }: { itens: Array<{ descricao: string | null; quantidade: number }> }) {
+  const txt = itens.map((i) => `${i.quantidade.toLocaleString('pt-BR')}× ${i.descricao ?? 'item'}`);
+  return (
+    <div className="mt-0.5 max-w-xs text-[11px] text-violet-700 dark:text-violet-400" title={txt.join('\n')}>
+      <span className="font-semibold">Falta:</span> {txt.slice(0, 3).join(' · ')}
+      {txt.length > 3 ? ` · +${txt.length - 3}` : ''}
+    </div>
+  );
+}
+
+/** Fila de pedidos com faturamento parcial (todos os meses), mais atrasados primeiro. */
+function PartialTable({
+  rows,
+  alertaDias,
+  onView,
+  onComplete,
+  onNote,
+}: {
+  rows: PartialOrder[];
+  alertaDias: number;
+  onView: (invoiceId: string) => void;
+  onComplete: (p: PartialOrder) => void;
+  onNote: (p: PartialOrder) => void;
+}) {
+  return (
+    <div>
+      <div className="border-b border-zinc-100 px-4 py-2 text-xs text-zinc-500 dark:border-zinc-800">
+        Pedidos em que a fábrica faturou só parte dos itens. Em vermelho: sem nota nova há {alertaDias}+ dias — vale cobrar a
+        fábrica. Se a fábrica juntou itens numa nota, use “Faturamento completo”.
+      </div>
+      <table className="w-full min-w-[980px] text-sm">
+        <thead className="text-left text-[11px] uppercase tracking-wide text-zinc-400">
+          <tr>
+            <th className="px-4 py-2 font-medium">Pedido</th>
+            <th className="px-2 py-2 font-medium">Cliente</th>
+            <th className="px-2 py-2 font-medium">Notas recebidas</th>
+            <th className="px-2 py-2 font-medium">O que falta</th>
+            <th className="px-2 py-2 text-right font-medium">Venda</th>
+            <th className="px-2 py-2 font-medium">Última nota</th>
+            <th className="px-4 py-2 text-right font-medium">Ações</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.length === 0 && (
+            <tr>
+              <td colSpan={7} className="px-4 py-8 text-center text-zinc-400">
+                Nenhum pedido com faturamento parcial.
+              </td>
+            </tr>
+          )}
+          {rows.map((p) => (
+            <tr key={p.pedidoId} className={`border-t border-zinc-100 align-top dark:border-zinc-800 ${p.atrasado ? 'bg-red-50/40 dark:bg-red-950/10' : ''}`}>
+              <td className="px-4 py-2.5">
+                <div className="font-medium text-zinc-800 dark:text-zinc-100">#{p.pedido}</div>
+                <div className="text-[11px] text-zinc-400">
+                  {dia(p.data)}
+                  {p.empresa ? ` · ${p.empresa}` : ''}
+                </div>
+              </td>
+              <td className="px-2 py-2.5">
+                {p.cliente ?? '—'}
+                {p.vendedor && <div className="text-[11px] text-zinc-400">{p.vendedor}</div>}
+              </td>
+              <td className="px-2 py-2.5 text-xs">
+                {p.notas.map((n) => (
+                  <div key={n.id} className="whitespace-nowrap">
+                    <button
+                      className="inline-flex items-center gap-1 font-medium text-zinc-700 underline-offset-2 hover:text-primary hover:underline dark:text-zinc-200"
+                      onClick={() => onView(n.id)}
+                    >
+                      <Eye className="h-3.5 w-3.5" /> NF {n.numero ?? '—'}
+                    </button>{' '}
+                    · {dia(n.emissao)} · {brl(n.valor)}
+                  </div>
+                ))}
+                {p.faturamento.itensPedido != null && (
+                  <div className="mt-0.5 text-[11px] text-violet-600 dark:text-violet-400">
+                    {p.faturamento.itensNotas.toLocaleString('pt-BR')} de {p.faturamento.itensPedido.toLocaleString('pt-BR')} itens faturados
+                  </div>
+                )}
+              </td>
+              <td className="px-2 py-2.5 text-xs">
+                {p.itensFaltando?.length ? (
+                  <ul className="space-y-0.5 text-violet-700 dark:text-violet-400">
+                    {p.itensFaltando.map((i, k) => (
+                      <li key={k}>
+                        {i.quantidade.toLocaleString('pt-BR')}× {i.descricao ?? 'item'}
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <span className="text-zinc-500">{p.observacao}</span>
+                )}
+                {p.nota && <div className="mt-0.5 text-[11px] text-zinc-500">Sua nota: {p.nota}</div>}
+              </td>
+              <td className="px-2 py-2.5 text-right tabular-nums">{brl(p.venda)}</td>
+              <td className="px-2 py-2.5 text-xs">
+                <div>{dia(p.ultimaNota)}</div>
+                {p.diasUltimaNota != null && (
+                  <div className={p.atrasado ? 'font-semibold text-red-600 dark:text-red-400' : 'text-zinc-400'}>
+                    há {p.diasUltimaNota} dia{p.diasUltimaNota === 1 ? '' : 's'}
+                    {p.atrasado ? ' · cobrar a fábrica' : ''}
+                  </div>
+                )}
+              </td>
+              <td className="px-4 py-2.5 text-right">
+                <div className="flex flex-wrap justify-end gap-1">
+                  <button className={btnGhost} onClick={() => onNote(p)}>
+                    Observação
+                  </button>
+                  <button className={btnGhost} onClick={() => onComplete(p)} title="A fábrica já faturou tudo (agrupou itens numa nota)">
+                    Faturamento completo
+                  </button>
+                </div>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
   );
 }
