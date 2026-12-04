@@ -808,10 +808,13 @@ export function ChatPanel({
     }
   };
 
-  const handleSendFile = async (file: File) => {
+  const handleSendFile = async (file: File, caption?: string, isFirst?: boolean) => {
+    // Respondendo a uma mensagem: o 1º arquivo vai citado (igual ao WhatsApp).
+    const replyToMessageId = isFirst ? replyingTo?.id : undefined;
     try {
-      const sent = await inboxService.sendMediaMessage(conversation.id, file);
+      const sent = await inboxService.sendMediaMessage(conversation.id, file, caption, replyToMessageId);
       if (sent?.id) mergeMessage(sent);
+      if (isFirst && replyToMessageId) setReplyingTo(null);
     } catch (err) {
       queryClient.invalidateQueries({ queryKey: ['messages', conversation.id] });
       throw err;

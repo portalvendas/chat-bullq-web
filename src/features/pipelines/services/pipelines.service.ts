@@ -50,6 +50,8 @@ export interface CardSummary {
   metadata: Record<string, unknown>;
   /** Fonte/tráfego do lead (Google, Meta Ads, Instagram…), derivada no backend. */
   leadSource?: string;
+  /** Próxima rechamada pendente (ISO) — selo na capa do card. */
+  nextCallbackAt?: string | null;
   closedAt: string | null;
   closedReason: string | null;
   createdAt: string;

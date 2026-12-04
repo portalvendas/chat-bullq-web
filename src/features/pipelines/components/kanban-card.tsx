@@ -2,7 +2,8 @@
 
 import { useDraggable } from '@dnd-kit/core';
 import { CSS } from '@dnd-kit/utilities';
-import { GripVertical, MessageSquare, User, Calendar } from 'lucide-react';
+import { GripVertical, MessageSquare, User, Calendar, AlarmClock } from 'lucide-react';
+import { quandoTxt } from '@/features/callbacks/services/callbacks.service';
 import { ZappfyIcon, MetaIcon, InstagramIcon } from '@/components/ui/icons';
 import { deriveLeadSource } from './lead-enrichment';
 import type { CardSummary } from '../services/pipelines.service';
@@ -157,6 +158,19 @@ export function KanbanCard({ card, onClick, onOpenConversation }: Props) {
         {value && (
           <span className="rounded-full bg-emerald-50 px-2 py-0.5 font-medium text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-400">
             {value}
+          </span>
+        )}
+        {card.nextCallbackAt && (
+          <span
+            title="Rechamada agendada"
+            className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-semibold ${
+              new Date(card.nextCallbackAt).getTime() <= Date.now()
+                ? 'bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-400'
+                : 'bg-violet-100 text-violet-700 dark:bg-violet-900/30 dark:text-violet-300'
+            }`}
+          >
+            <AlarmClock className="h-3 w-3" />
+            {quandoTxt(card.nextCallbackAt)}
           </span>
         )}
         {card.status === 'WON' && (

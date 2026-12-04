@@ -17,6 +17,7 @@ import {
   Activity,
   BadgeDollarSign,
   Receipt,
+  AlarmClock,
 } from 'lucide-react';
 import { usePermissions } from '@/hooks/use-permissions';
 import { InboxTree } from '@/features/inbox-views/components/inbox-tree';
@@ -48,6 +49,7 @@ import {
 const navItems = [
   { href: '/dashboard', label: 'Dashboard', icon: LayoutDashboard, mod: 'dashboard' },
   { href: '/rotina', label: 'Rotina', icon: ClipboardCheck, mod: 'inbox' },
+  { href: '/rechamadas', label: 'Rechamadas', icon: AlarmClock, mod: 'inbox' },
   { href: '/disparos', label: 'Disparos', icon: Megaphone, mod: 'disparos' },
   { href: '/funnel-audit', label: 'Auditoria de Funil', icon: ScanSearch, mod: 'pipelines' },
   { href: '/automations', label: 'Automações', icon: Zap, mod: 'automations' },

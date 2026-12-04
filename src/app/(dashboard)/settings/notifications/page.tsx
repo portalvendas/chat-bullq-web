@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from 'react';
 import { toast } from 'sonner';
+import { enablePush } from '@/features/notifications/push';
 import {
   Bell, Monitor, Smartphone, Volume2, VolumeX, Moon,
   MessageSquare, Users, AlertTriangle, ArrowRightLeft, AtSign, Cog,
@@ -44,13 +45,13 @@ export default function SettingsNotificationsPage() {
       toast.error('Notificações push não são suportadas neste navegador');
       return;
     }
-    const permission = await Notification.requestPermission();
-    setPushPermission(permission);
-    if (permission === 'granted') {
-      toast.success('Notificações push ativadas!');
-    } else {
-      toast.error('Permissão negada pelo navegador');
-    }
+    // Assina o push de verdade (service worker + servidor): chega mesmo com a aba fechada.
+    const st = await enablePush(true).catch(() => 'default' as const);
+    setPushPermission(Notification.permission);
+    if (st === 'granted') toast.success('Notificações push ativadas!');
+    else if (st === 'disabled-server') toast.error('Push ainda não configurado no servidor — os avisos chegam pelo sino.');
+    else if (st === 'unsupported') toast.error('Este navegador não suporta push. No iPhone, adicione o Kortia à Tela de Início.');
+    else toast.error('Permissão negada pelo navegador');
   };
 
   const toggle = (type: string, channel: 'inApp' | 'browserPush' | 'sound') => {

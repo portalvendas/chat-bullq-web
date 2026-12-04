@@ -8,7 +8,7 @@ import {
   forwardRef,
   useImperativeHandle,
 } from 'react';
-import { Send, Paperclip, Mic, Trash2, Square, Loader2, X } from 'lucide-react';
+import { Send, Paperclip, Mic, Trash2, Square, Loader2, X, FileText, Film } from 'lucide-react';
 import { toast } from 'sonner';
 import { useAudioRecorder } from '../hooks/use-audio-recorder';
 import { useQuery } from '@tanstack/react-query';
@@ -22,7 +22,8 @@ import {
 interface ChatInputProps {
   onSend: (text: string) => Promise<void>;
   onSendAudio?: (blob: Blob) => Promise<void>;
-  onSendFile?: (file: File) => Promise<void>;
+  /** Envia UM arquivo (a fila de vários chama em sequência, na ordem escolhida). */
+  onSendFile?: (file: File, caption?: string, isFirst?: boolean) => Promise<void>;
   disabled?: boolean;
   /** Contexto p/ variáveis das respostas rápidas ({{cliente}}/{{vendedor}}). */
   contactName?: string | null;
@@ -52,6 +53,16 @@ const FILE_ACCEPT = [
   '.zip',
 ].join(',');
 
+/** Máximo de arquivos por envio (o WhatsApp aceita 30; 20 mantém o envio rápido). */
+const MAX_FILES = 20;
+
+interface StagedFile {
+  id: string;
+  file: File;
+  /** URL local de prévia (só imagens). */
+  preview: string | null;
+}
+
 export interface ChatInputHandle {
   applyQuickReply: (reply: QuickReply) => void;
 }
@@ -75,6 +86,10 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
   const [isSendingFile, setIsSendingFile] = useState(false);
   // Anexos "carregados" de uma resposta rápida, aguardando revisão/envio.
   const [pendingAtts, setPendingAtts] = useState<QuickReplyAttachment[]>([]);
+  // Arquivos escolhidos (clipe, arrastar ou colar), aguardando revisão/envio.
+  const [files, setFiles] = useState<StagedFile[]>([]);
+  const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
+  const [dragging, setDragging] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const recorder = useAudioRecorder();
@@ -144,6 +159,38 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
   const handleSubmit = useCallback(async () => {
     const trimmed = text.trim();
     const hasAtts = pendingAtts.length > 0;
+    // Vários arquivos: envia um por um, na ordem; o texto vira legenda do 1º.
+    if (files.length > 0 && onSendFile) {
+      if (isSending) return;
+      setIsSending(true);
+      setIsSendingFile(true);
+      const fila = files;
+      const falhas: string[] = [];
+      setProgress({ done: 0, total: fila.length });
+      try {
+        for (let i = 0; i < fila.length; i++) {
+          try {
+            await onSendFile(fila[i].file, i === 0 ? trimmed || undefined : undefined, i === 0);
+          } catch (err: any) {
+            falhas.push(fila[i].file.name);
+            toast.error(
+              `${fila[i].file.name}: ${err?.response?.data?.message || err?.message || 'erro ao enviar'}`,
+            );
+          }
+          setProgress({ done: i + 1, total: fila.length });
+        }
+        fila.forEach((f) => f.preview && URL.revokeObjectURL(f.preview));
+        setFiles([]);
+        setText('');
+        if (textareaRef.current) textareaRef.current.style.height = 'auto';
+        if (fila.length > 1 && !falhas.length) toast.success(`${fila.length} arquivos enviados`);
+      } finally {
+        setProgress(null);
+        setIsSending(false);
+        setIsSendingFile(false);
+      }
+      return;
+    }
     // Precisa de texto OU de anexo carregado pra enviar.
     if ((!trimmed && !hasAtts) || isSending) return;
     setIsSending(true);
@@ -163,7 +210,35 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
     } finally {
       setIsSending(false);
     }
-  }, [text, isSending, onSend, pendingAtts, onSendStagedMedia]);
+  }, [text, isSending, onSend, pendingAtts, onSendStagedMedia, files, onSendFile]);
+
+  /** Adiciona arquivos à fila (clipe, arrastar ou colar). */
+  const addFiles = useCallback(
+    (list: FileList | File[] | null | undefined) => {
+      const arr = Array.from(list ?? []).filter((f) => f.size > 0);
+      if (!arr.length || !onSendFile) return;
+      setFiles((prev) => {
+        const livre = MAX_FILES - prev.length;
+        if (arr.length > livre) toast.error(`Máximo de ${MAX_FILES} arquivos por envio`);
+        const novos = arr.slice(0, Math.max(0, livre)).map((file) => ({
+          id: `${file.name}-${file.size}-${file.lastModified}-${Math.random().toString(36).slice(2, 7)}`,
+          file,
+          preview: file.type.startsWith('image/') ? URL.createObjectURL(file) : null,
+        }));
+        return [...prev, ...novos];
+      });
+      requestAnimationFrame(() => textareaRef.current?.focus());
+    },
+    [onSendFile],
+  );
+
+  const removeFile = useCallback((id: string) => {
+    setFiles((prev) => {
+      const f = prev.find((x) => x.id === id);
+      if (f?.preview) URL.revokeObjectURL(f.preview);
+      return prev.filter((x) => x.id !== id);
+    });
+  }, []);
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (qrOpen) {
@@ -217,24 +292,13 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
   }, [recorder, onSendAudio]);
 
   const handleFileChange = useCallback(
-    async (e: React.ChangeEvent<HTMLInputElement>) => {
-      const file = e.target.files?.[0];
-      // Limpa o value pra permitir reenviar o MESMO arquivo em seguida —
+    (e: React.ChangeEvent<HTMLInputElement>) => {
+      addFiles(e.target.files);
+      // Limpa o value pra permitir escolher o MESMO arquivo de novo —
       // sem isso o onChange não dispara na segunda escolha.
       e.target.value = '';
-      if (!file || !onSendFile) return;
-      setIsSendingFile(true);
-      try {
-        await onSendFile(file);
-      } catch (err: any) {
-        toast.error(
-          err?.response?.data?.message || err?.message || 'Erro ao enviar arquivo',
-        );
-      } finally {
-        setIsSendingFile(false);
-      }
     },
-    [onSendFile],
+    [addFiles],
   );
 
   const formatElapsed = (ms: number) => {
@@ -322,10 +386,35 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
   // IDLE MODE: text input + mic button.
   const canRecord = !!onSendAudio;
   const hasPendingAtts = pendingAtts.length > 0;
-  const showMic = canRecord && !text.trim() && !hasPendingAtts;
+  const hasFiles = files.length > 0;
+  const showMic = canRecord && !text.trim() && !hasPendingAtts && !hasFiles;
 
   return (
-    <div className="relative border-t border-zinc-200 bg-white p-3 dark:border-zinc-800 dark:bg-zinc-950">
+    <div
+      className={`relative border-t border-zinc-200 bg-white p-3 dark:border-zinc-800 dark:bg-zinc-950 ${
+        dragging ? 'ring-2 ring-inset ring-primary' : ''
+      }`}
+      onDragOver={(e) => {
+        if (!onSendFile || !e.dataTransfer.types.includes('Files')) return;
+        e.preventDefault();
+        setDragging(true);
+      }}
+      onDragLeave={(e) => {
+        if (e.currentTarget.contains(e.relatedTarget as Node)) return;
+        setDragging(false);
+      }}
+      onDrop={(e) => {
+        if (!onSendFile || !e.dataTransfer.files?.length) return;
+        e.preventDefault();
+        setDragging(false);
+        addFiles(e.dataTransfer.files);
+      }}
+    >
+      {dragging && (
+        <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center bg-primary/5 text-sm font-medium text-primary">
+          Solte os arquivos para anexar
+        </div>
+      )}
       {qrOpen && (
         <div className="absolute bottom-full left-3 right-3 z-30 mb-2 max-h-64 overflow-y-auto rounded-lg border border-zinc-200 bg-white p-1 shadow-lg dark:border-zinc-700 dark:bg-zinc-900">
           <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wide text-zinc-400">
@@ -364,6 +453,70 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
           ))}
         </div>
       )}
+      {hasFiles && (
+        <div className="mb-2 rounded-lg border border-zinc-200 bg-zinc-50 p-2 dark:border-zinc-700 dark:bg-zinc-900">
+          <div className="mb-1.5 flex items-center justify-between text-[11px] text-zinc-500">
+            <span>
+              {progress
+                ? `Enviando ${progress.done} de ${progress.total}…`
+                : `${files.length} arquivo${files.length > 1 ? 's' : ''} · o texto digitado vira legenda do primeiro`}
+            </span>
+            {!progress && (
+              <button
+                type="button"
+                onClick={() => {
+                  files.forEach((f) => f.preview && URL.revokeObjectURL(f.preview));
+                  setFiles([]);
+                }}
+                className="text-zinc-400 hover:text-red-600"
+              >
+                Remover todos
+              </button>
+            )}
+          </div>
+          <div className="flex max-h-40 flex-wrap gap-2 overflow-y-auto">
+            {files.map((f, i) => (
+              <div
+                key={f.id}
+                className={`group relative h-16 w-16 overflow-hidden rounded-md border border-zinc-200 bg-white dark:border-zinc-700 dark:bg-zinc-800 ${
+                  progress && i < progress.done ? 'opacity-40' : ''
+                }`}
+                title={f.file.name}
+              >
+                {f.preview ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img src={f.preview} alt={f.file.name} className="h-full w-full object-cover" />
+                ) : (
+                  <div className="flex h-full w-full flex-col items-center justify-center gap-0.5 p-1 text-zinc-500">
+                    {f.file.type.startsWith('video/') ? <Film className="h-5 w-5" /> : <FileText className="h-5 w-5" />}
+                    <span className="w-full truncate text-center text-[9px]">{f.file.name}</span>
+                  </div>
+                )}
+                {!progress && (
+                  <button
+                    type="button"
+                    onClick={() => removeFile(f.id)}
+                    className="absolute right-0.5 top-0.5 rounded-full bg-black/60 p-0.5 text-white opacity-0 transition-opacity group-hover:opacity-100"
+                    aria-label={`Remover ${f.file.name}`}
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                )}
+              </div>
+            ))}
+            {!progress && files.length < MAX_FILES && (
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                className="flex h-16 w-16 items-center justify-center rounded-md border border-dashed border-zinc-300 text-zinc-400 hover:border-primary hover:text-primary dark:border-zinc-600"
+                aria-label="Adicionar mais arquivos"
+              >
+                <Paperclip className="h-4 w-4" />
+              </button>
+            )}
+          </div>
+        </div>
+      )}
       {hasPendingAtts && (
         <div className="mb-2 flex flex-wrap gap-1.5">
           {pendingAtts.map((a, i) => (
@@ -392,6 +545,7 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
           ref={fileInputRef}
           type="file"
           accept={FILE_ACCEPT}
+          multiple
           onChange={handleFileChange}
           className="hidden"
         />
@@ -414,7 +568,14 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
           onChange={(e) => onChangeText(e.target.value)}
           onKeyDown={handleKeyDown}
           onInput={handleInput}
-          placeholder="Digite uma mensagem..."
+          onPaste={(e) => {
+            // Colar imagem/arquivo (Ctrl+V / Cmd+V) anexa em vez de colar texto.
+            if (onSendFile && e.clipboardData?.files?.length) {
+              e.preventDefault();
+              addFiles(e.clipboardData.files);
+            }
+          }}
+          placeholder={hasFiles ? 'Legenda (opcional)…' : 'Digite uma mensagem...'}
           rows={1}
           className="max-h-40 min-h-[40px] flex-1 resize-none rounded-xl border border-zinc-200 bg-zinc-50 px-4 py-2.5 text-sm placeholder:text-zinc-400 focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100"
         />
@@ -430,7 +591,7 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
         ) : (
           <button
             onClick={handleSubmit}
-            disabled={(!text.trim() && !hasPendingAtts) || isSending}
+            disabled={(!text.trim() && !hasPendingAtts && !hasFiles) || isSending}
             className="mb-1 rounded-lg bg-primary p-2.5 text-primary-foreground transition-colors hover:bg-primary/90 disabled:opacity-50"
             aria-label="Enviar mensagem"
           >

@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { CallbackPopover } from '@/features/callbacks/components/callback-popover';
 import { useQuery, useMutation } from '@tanstack/react-query';
 import { X, Trash2, MessageCircle, Phone, Loader2 } from 'lucide-react';
 import { toast } from 'sonner';
@@ -159,6 +160,14 @@ export function CardDialog({
         <div className="space-y-4 px-6 py-5">
           {/* Antes do detalhe: data do lead + fonte (Facebook/Instagram/LP…) */}
           {detail && <LeadHeader card={detail} />}
+
+          {/* Rechamada: agenda quando voltar a falar com o lead (aviso no sino + celular). */}
+          {card?.id && (
+            <div className="flex items-center justify-between gap-2 rounded-lg border border-zinc-200 px-2.5 py-2 dark:border-zinc-800">
+              <span className="text-[11px] font-medium uppercase tracking-wide text-zinc-400">Rechamada</span>
+              <CallbackPopover cardId={card.id} conversationId={card.conversationId} />
+            </div>
+          )}
 
           {/* Chat do lead: cruza o card com os canais de texto ativos do
               contato (WhatsApp/Instagram/…) — abre a conversa direto daqui,

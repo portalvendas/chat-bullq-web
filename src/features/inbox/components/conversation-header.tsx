@@ -23,6 +23,7 @@ import { PipelinePopover } from './pipeline-popover';
 import { SalesbotPopover } from './salesbot-popover';
 import { ChannelSwitchPopover } from './channel-switch-popover';
 import { LeadInfoPopover } from './lead-info-popover';
+import { CallbackPopover } from '@/features/callbacks/components/callback-popover';
 import { inboxService, type Conversation } from '../services/inbox.service';
 import {
   pipelinesService,
@@ -191,6 +192,7 @@ export function ConversationHeader({
           }
         />
         <LeadInfoPopover conversationId={conversation.id} />
+        <CallbackPopover conversationId={conversation.id} />
         <AgentPinPopover conversation={conversation} onChanged={onUpdate} />
         <ConversationAiToggle
           conversation={conversation}

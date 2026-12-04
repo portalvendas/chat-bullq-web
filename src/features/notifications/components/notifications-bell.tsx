@@ -13,6 +13,7 @@ import {
   DropdownDivider,
 } from '@/components/ui/dropdown';
 import { getSocket } from '@/lib/socket';
+import { refreshPushSilently } from '../push';
 import {
   notificationsSettingsService,
   type Notification,
@@ -74,6 +75,10 @@ function hrefFor(data?: Record<string, any>): string {
       ? `/pipelines/${data.pipelineId}?card=${encodeURIComponent(data.cardId)}`
       : `/pipelines/${data.pipelineId}`;
   }
+  if (data.kind === 'lead_callback' || data.kind === 'lead_callback_late') {
+    // Rechamada sem conversa: abre o card no funil (o link já vem pronto).
+    return typeof data.url === 'string' ? data.url : '/rechamadas';
+  }
   if (data.kind === 'funnel_audit') return '/funnel-audit?tab=alertas';
   if (data.kind === 'card_inactive') {
     return data.pipelineId ? `/pipelines/${data.pipelineId}` : '/pipelines';
@@ -90,12 +95,14 @@ const RESOLVE_TYPES = new Set([
   'SLA_WARNING',
   'CARD_INACTIVE',
   'LEAD_WAITING',
+  'LEAD_CALLBACK',
   'AI_TOOL_FAILURE',
   'MENTION',
 ]);
 const TYPE_PRIORITY: Record<string, number> = {
   SLA_BREACH: 0,
   LEAD_WAITING: 0,
+  LEAD_CALLBACK: 0,
   CARD_INACTIVE: 1,
   SLA_WARNING: 1,
   AI_TOOL_FAILURE: 2,
@@ -129,7 +136,7 @@ function prioritize(items: Notification[]): Notification[] {
  * card fechado — o backend marca como lido sozinho). Clicar abre o lead, mas
  * não tira o aviso de "Para resolver"; "Marcar todas" também não.
  */
-const STICKY_KINDS = new Set(['lead_no_contact', 'card_no_contact']);
+const STICKY_KINDS = new Set(['lead_no_contact', 'card_no_contact', 'lead_callback']);
 const isSticky = (n: { data?: Record<string, any> }) => STICKY_KINDS.has(n.data?.kind);
 
 /** "Para resolver" = alerta acionável ainda não lido (fica fixo no topo). */
@@ -151,6 +158,13 @@ function ResolveBadge({ n }: { n: Notification }) {
       </span>
     );
   }
+  if (n.data?.kind === 'lead_callback' || n.data?.kind === 'lead_callback_late') {
+    return (
+      <span className="ml-auto shrink-0 rounded-full bg-violet-100 px-1.5 py-0.5 text-[10px] font-semibold text-violet-700 dark:bg-violet-900/30 dark:text-violet-300">
+        {n.data?.kind === 'lead_callback_late' ? 'Rechamada atrasada' : 'Rechamada'}
+      </span>
+    );
+  }
   return (
     <span className="ml-auto shrink-0 rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-amber-700 dark:bg-amber-900/30 dark:text-amber-400">
       Resolver
@@ -162,6 +176,10 @@ export function NotificationsBell() {
   const router = useRouter();
   const queryClient = useQueryClient();
   const [unread, setUnread] = useState(0);
+  // Push já permitido antes neste navegador: renova a inscrição em silêncio.
+  useEffect(() => {
+    refreshPushSilently();
+  }, []);
   const [items, setItems] = useState<Notification[]>([]);
 
   const { data } = useQuery({

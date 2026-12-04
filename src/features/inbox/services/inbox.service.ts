@@ -418,6 +418,7 @@ export const inboxService = {
     conversationId: string,
     file: File,
     caption?: string,
+    replyToMessageId?: string,
   ): Promise<Message> {
     const upload = await this.uploadMedia(file);
     const mime = upload.mimeType || file.type || '';
@@ -436,6 +437,7 @@ export const inboxService = {
         fileName: upload.filename || file.name,
         ...(caption ? { caption } : {}),
       },
+      ...(replyToMessageId ? { replyToMessageId } : {}),
     });
   },
 };
