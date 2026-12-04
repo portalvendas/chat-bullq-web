@@ -9,7 +9,7 @@
  * conferir) e pedidos de venda com N+ dias sem nota. Pedidos com nota mostram
  * venda × custo da nota × margem.
  */
-import { useRef, useState } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import {
@@ -37,6 +37,8 @@ import {
   type MonthOrder,
   type PedidoStatus,
   type PartialOrder,
+  type Ajuste,
+  type AjusteComPedido,
   type Sugestao,
   type OrderOption,
   type UploadReport,
@@ -108,6 +110,8 @@ function Fechamento() {
   const [linking, setLinking] = useState<FiscalInvoiceRow | null>(null);
   /** Nota aberta no visualizador (id). */
   const [viewing, setViewing] = useState<string | null>(null);
+  /** Pedido com o diálogo de abatimento aberto. */
+  const [adjusting, setAdjusting] = useState<MonthOrder | null>(null);
   const [cfgOpen, setCfgOpen] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
 
@@ -136,6 +140,16 @@ function Fechamento() {
       refresh();
     },
     onError: (e: any) => toast.error(e?.response?.data?.message || 'Falha ao atualizar a nota'),
+  });
+
+  /** Marca em qual fatura (mês) o abatimento foi descontado (null = a descontar). */
+  const setAbatido = useMutation({
+    mutationFn: (v: { id: string; abatidoMes: string | null }) => fiscalCloseService.updateAdjustment(v.id, { abatidoMes: v.abatidoMes }),
+    onSuccess: () => {
+      toast.success('Abatimento atualizado');
+      refresh();
+    },
+    onError: (e: any) => toast.error(e?.response?.data?.message || 'Falha ao atualizar o abatimento'),
   });
 
   /** Vínculo em 1 clique a partir de uma sugestão. */
@@ -321,9 +335,11 @@ function Fechamento() {
               warn={t.semNotaMes > 0}
             />
             <Kpi
-              label="Fatura da fábrica (emitidas no mês)"
-              value={brl(t.valorNotasMes)}
-              hint={`${t.notasMes} nota(s)${t.notasDePedidosAnteriores ? ` · ${t.notasDePedidosAnteriores} de pedidos de meses anteriores` : ''}`}
+              label="Fatura da fábrica a pagar"
+              value={brl(t.valorAPagarMes)}
+              hint={`${t.notasMes} nota(s) · ${brl(t.valorNotasMes)}${t.valorAbatidoMes ? ` − abatimentos ${brl(t.valorAbatidoMes)}` : ''}${
+                t.creditosPendentes ? ` · ${brl(t.valorCreditosPendentes)} a descontar` : ''
+              }`}
             />
           </div>
         )}
@@ -393,6 +409,7 @@ function Fechamento() {
                     if (nota !== null) reviewOrder.mutate({ id: p.pedidoId, noInvoiceNeeded: value, nota: value ? nota : undefined });
                   }}
                   onInvoicing={(p, value) => reviewOrder.mutate({ id: p.pedidoId, invoicingComplete: value })}
+                  onAdjust={setAdjusting}
                 />
               </div>
             )}
@@ -415,6 +432,18 @@ function Fechamento() {
                 linking={quickLink.isPending}
                 onXml={downloadXml}
                 onView={setViewing}
+              />
+            )}
+            {tab === 'notas' && (
+              <FaturaResumo
+                month={data.month}
+                valorNotas={t?.valorNotasMes ?? 0}
+                valorAbatido={t?.valorAbatidoMes ?? 0}
+                valorAPagar={t?.valorAPagarMes ?? 0}
+                abatidos={data.creditos.abatidosNoMes}
+                pendentes={data.creditos.pendentes}
+                onSet={(a, abatidoMes) => setAbatido.mutate({ id: a.id, abatidoMes })}
+                busy={setAbatido.isPending}
               />
             )}
             {tab === 'notas' && (
@@ -524,6 +553,15 @@ function Fechamento() {
           onClose={() => setViewing(null)}
           onLink={setLinking}
           onXml={downloadXml}
+        />
+      )}
+
+      {adjusting && (
+        <AdjustmentDialog
+          pedido={adjusting}
+          month={month}
+          onClose={() => setAdjusting(null)}
+          onChanged={refresh}
         />
       )}
 
@@ -925,6 +963,7 @@ function MonthOrdersTable({
   onNote,
   onNoInvoice,
   onInvoicing,
+  onAdjust,
 }: {
   rows: MonthOrder[];
   month: string;
@@ -933,6 +972,8 @@ function MonthOrdersTable({
   onNoInvoice: (p: MonthOrder, value: boolean) => void;
   /** true = faturamento completo; false = aguardar outra nota; null = automático. */
   onInvoicing: (p: MonthOrder, value: boolean | null) => void;
+  /** Abre o diálogo de abatimento de custo do pedido. */
+  onAdjust: (p: MonthOrder) => void;
 }) {
   // Margem do total: só pedidos com faturamento completo (parcial fica de fora).
   const total = rows.reduce(
@@ -1023,7 +1064,17 @@ function MonthOrdersTable({
               {p.itensFaltando && p.itensFaltando.length > 0 && <FaltaList itens={p.itensFaltando} />}
             </td>
             <td className="px-2 py-2.5 text-right tabular-nums">{brl(p.venda)}</td>
-            <td className="px-2 py-2.5 text-right tabular-nums text-zinc-500">{p.custo != null ? brl(p.custo) : '—'}</td>
+            <td className="px-2 py-2.5 text-right tabular-nums text-zinc-500">
+              {p.custo != null ? brl(p.custo) : '—'}
+              {p.abatimentos > 0 && p.custoNotas != null && (
+                <div
+                  className="whitespace-nowrap text-[10px] text-emerald-600 dark:text-emerald-400"
+                  title={p.ajustes.map((a) => `${brl(a.valor)} — ${a.motivo}`).join('\n')}
+                >
+                  NF {brl(p.custoNotas)} − abat. {brl(p.abatimentos)}
+                </div>
+              )}
+            </td>
             <td
               className={`px-2 py-2.5 text-right font-medium tabular-nums ${p.margemProvisoria ? 'italic text-zinc-400' : ''}`}
               title={p.margemProvisoria ? 'Margem provisória: faltam notas deste pedido (fora da margem do mês)' : undefined}
@@ -1045,6 +1096,13 @@ function MonthOrdersTable({
               {p.nota && <div className="mt-0.5 text-[11px] text-zinc-500">Sua nota: {p.nota}</div>}
               {p.faturamento && (
                 <div className="mt-1 flex flex-wrap justify-end gap-1">
+                  <button
+                    className={btnGhost}
+                    title="Abatimento concedido pela fábrica (ex.: nota com produto diferente) — reduz o custo do pedido"
+                    onClick={() => onAdjust(p)}
+                  >
+                    {p.ajustes.length ? `Abatimento (${p.ajustes.length})` : 'Abatimento'}
+                  </button>
                   {p.faturamento.status === 'parcial' ? (
                     <button
                       className={btnGhost}
@@ -1229,6 +1287,264 @@ function PartialTable({
           ))}
         </tbody>
       </table>
+    </div>
+  );
+}
+
+/** "R$ 1.234,56" / "1234,56" / "1234.56" → número. */
+function parseValor(s: string): number {
+  const t = s.replace(/[^\d,.-]/g, '');
+  const n = t.includes(',') ? Number(t.replace(/\./g, '').replace(',', '.')) : Number(t);
+  return Number.isFinite(n) ? n : NaN;
+}
+
+/**
+ * Abatimento de custo concedido pela fábrica para um pedido (ex.: nota com
+ * produto diferente; a diferença é descontada em faturas futuras). Mostra a
+ * margem antes/depois para conferir que volta ao normal.
+ */
+function AdjustmentDialog({
+  pedido,
+  month,
+  onClose,
+  onChanged,
+}: {
+  pedido: MonthOrder;
+  month: string;
+  onClose: () => void;
+  onChanged: () => void;
+}) {
+  const [ajustes, setAjustes] = useState<Ajuste[]>(pedido.ajustes);
+  const [valorTxt, setValorTxt] = useState('');
+  const [motivo, setMotivo] = useState('');
+  const [jaDescontado, setJaDescontado] = useState(false);
+  const [mes, setMes] = useState(month);
+  const custoNotas = pedido.custoNotas ?? 0;
+  const valor = parseValor(valorTxt);
+  const abatAtual = ajustes.reduce((s, a) => s + a.valor, 0);
+  const margem = (abat: number) => {
+    const custo = Math.max(0, custoNotas - abat);
+    return pedido.venda > 0 ? ((pedido.venda - custo) / pedido.venda) * 100 : null;
+  };
+  const pctTxt = (v: number | null) => (v == null ? '—' : `${(Math.round(v * 10) / 10).toLocaleString('pt-BR')}%`);
+  const novoAbat = abatAtual + (Number.isFinite(valor) && valor > 0 ? valor : 0);
+
+  const add = useMutation({
+    mutationFn: () =>
+      fiscalCloseService.addAdjustment(pedido.pedidoId, {
+        valor,
+        motivo: motivo.trim(),
+        abatidoMes: jaDescontado ? mes : null,
+      }),
+    onSuccess: (a) => {
+      setAjustes((xs) => [...xs, a]);
+      setValorTxt('');
+      setMotivo('');
+      setJaDescontado(false);
+      toast.success('Abatimento registrado');
+      onChanged();
+    },
+    onError: (e: any) => toast.error(e?.response?.data?.message || 'Falha ao registrar o abatimento'),
+  });
+  const remove = useMutation({
+    mutationFn: (id: string) => fiscalCloseService.deleteAdjustment(id),
+    onSuccess: (_r, id) => {
+      setAjustes((xs) => xs.filter((x) => x.id !== id));
+      toast.success('Abatimento removido');
+      onChanged();
+    },
+    onError: () => toast.error('Falha ao remover'),
+  });
+  const podeSalvar = Number.isFinite(valor) && valor > 0 && motivo.trim().length >= 3 && (!jaDescontado || /^\d{4}-\d{2}$/.test(mes));
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" onClick={onClose}>
+      <div
+        className="w-full max-w-lg rounded-xl border border-zinc-200 bg-white p-5 shadow-xl dark:border-zinc-800 dark:bg-zinc-900"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-start justify-between">
+          <div>
+            <h2 className="font-semibold text-zinc-900 dark:text-zinc-100">Abatimento · pedido #{pedido.pedido}</h2>
+            <p className="text-xs text-zinc-500">
+              {pedido.cliente ?? '—'} · venda {brl(pedido.venda)} · notas {brl(custoNotas)}
+            </p>
+          </div>
+          <button onClick={onClose} className="text-zinc-400 hover:text-zinc-700" aria-label="Fechar">
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        {ajustes.length > 0 && (
+          <div className="mt-4">
+            <div className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-zinc-500">Abatimentos registrados</div>
+            <ul className="divide-y divide-zinc-100 rounded-md border border-zinc-100 text-sm dark:divide-zinc-800 dark:border-zinc-800">
+              {ajustes.map((a) => (
+                <li key={a.id} className="flex items-start justify-between gap-2 px-3 py-2">
+                  <div>
+                    <b className="tabular-nums">{brl(a.valor)}</b> — {a.motivo}
+                    <div className="text-[11px] text-zinc-500">
+                      {a.abatidoMes ? `descontado na fatura de ${mesLabel(a.abatidoMes)}` : 'a descontar em fatura futura'}
+                    </div>
+                  </div>
+                  <button
+                    className="text-xs text-red-600 hover:underline disabled:opacity-50"
+                    disabled={remove.isPending}
+                    onClick={() => window.confirm('Remover este abatimento?') && remove.mutate(a.id)}
+                  >
+                    Remover
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+
+        <div className="mt-4 grid gap-3">
+          <div>
+            <label className="block text-xs font-medium text-zinc-700 dark:text-zinc-300">Valor do abatimento (R$)</label>
+            <input
+              value={valorTxt}
+              onChange={(e) => setValorTxt(e.target.value)}
+              placeholder="ex.: 450,00"
+              inputMode="decimal"
+              autoFocus
+              className="mt-1 w-40 rounded-md border border-zinc-200 bg-white px-2.5 py-1.5 text-sm tabular-nums dark:border-zinc-700 dark:bg-zinc-900"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-medium text-zinc-700 dark:text-zinc-300">Motivo</label>
+            <textarea
+              value={motivo}
+              onChange={(e) => setMotivo(e.target.value)}
+              rows={2}
+              placeholder="ex.: NF 20929 veio com produto diferente do pedido — fábrica concedeu crédito da diferença"
+              className="mt-1 w-full rounded-md border border-zinc-200 bg-white px-2.5 py-1.5 text-sm dark:border-zinc-700 dark:bg-zinc-900"
+            />
+          </div>
+          <div className="flex flex-wrap items-center gap-2 text-sm">
+            <label className="flex items-center gap-1.5">
+              <input type="checkbox" checked={jaDescontado} onChange={(e) => setJaDescontado(e.target.checked)} />
+              Já foi descontado na fatura de
+            </label>
+            <input
+              type="month"
+              value={mes}
+              disabled={!jaDescontado}
+              onChange={(e) => setMes(e.target.value)}
+              className="rounded-md border border-zinc-200 bg-white px-2 py-1 text-sm disabled:opacity-50 dark:border-zinc-700 dark:bg-zinc-900"
+            />
+          </div>
+          <div className="rounded-lg bg-zinc-50 p-3 text-xs text-zinc-600 dark:bg-zinc-800/50 dark:text-zinc-300">
+            Custo {brl(Math.max(0, custoNotas - abatAtual))} → <b>{brl(Math.max(0, custoNotas - novoAbat))}</b> · margem{' '}
+            {pctTxt(margem(abatAtual))} → <b>{pctTxt(margem(novoAbat))}</b>
+            <div className="mt-0.5 text-[11px] text-zinc-400">
+              Sem “já descontado”, o valor fica na lista “a descontar” da Fatura da fábrica até você marcar a fatura em que a fábrica abateu.
+            </div>
+          </div>
+        </div>
+
+        <div className="mt-4 flex justify-end gap-2">
+          <button className={btnGhost} onClick={onClose}>
+            Fechar
+          </button>
+          <button
+            disabled={!podeSalvar || add.isPending}
+            onClick={() => add.mutate()}
+            className="inline-flex items-center gap-1 rounded-md bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50"
+          >
+            {add.isPending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null} Registrar abatimento
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** Fatura da fábrica do mês: notas − abatimentos descontados = a pagar; e os abatimentos ainda a descontar. */
+function FaturaResumo({
+  month,
+  valorNotas,
+  valorAbatido,
+  valorAPagar,
+  abatidos,
+  pendentes,
+  onSet,
+  busy,
+}: {
+  month: string;
+  valorNotas: number;
+  valorAbatido: number;
+  valorAPagar: number;
+  abatidos: AjusteComPedido[];
+  pendentes: AjusteComPedido[];
+  onSet: (a: AjusteComPedido, abatidoMes: string | null) => void;
+  busy: boolean;
+}) {
+  const totalPend = pendentes.reduce((s, a) => s + a.valor, 0);
+  const linha = (a: AjusteComPedido, acao: ReactNode) => (
+    <li key={a.id} className="flex items-start justify-between gap-2 py-1.5">
+      <div>
+        <b className="tabular-nums">{brl(a.valor)}</b> · pedido #{a.pedido.numero} {a.pedido.cliente ? `· ${a.pedido.cliente}` : ''}
+        <div className="text-[11px] text-zinc-500">{a.motivo}</div>
+      </div>
+      {acao}
+    </li>
+  );
+  return (
+    <div className="border-b border-zinc-100 p-4 dark:border-zinc-800">
+      <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1 text-sm">
+        <span className="text-zinc-500">Notas emitidas em {mesLabel(month)}</span>
+        <b className="tabular-nums">{brl(valorNotas)}</b>
+        <span className="text-zinc-400">−</span>
+        <span className="text-zinc-500">abatimentos descontados</span>
+        <b className="tabular-nums text-emerald-600 dark:text-emerald-400">{brl(valorAbatido)}</b>
+        <span className="text-zinc-400">=</span>
+        <span className="text-zinc-500">a pagar</span>
+        <b className="tabular-nums text-zinc-900 dark:text-zinc-100">{brl(valorAPagar)}</b>
+      </div>
+      {(abatidos.length > 0 || pendentes.length > 0) && (
+        <div className="mt-3 grid gap-4 md:grid-cols-2">
+          <div>
+            <div className="text-[11px] font-semibold uppercase tracking-wide text-zinc-500">
+              A descontar (todos os meses) · {brl(totalPend)}
+            </div>
+            {pendentes.length === 0 ? (
+              <div className="mt-1 text-xs text-zinc-400">Nenhum abatimento pendente.</div>
+            ) : (
+              <ul className="mt-1 divide-y divide-zinc-100 text-xs dark:divide-zinc-800">
+                {pendentes.map((a) =>
+                  linha(
+                    a,
+                    <button className={btnGhost} disabled={busy} onClick={() => onSet(a, month)} title="A fábrica descontou este valor na fatura deste mês">
+                      Descontado em {mesLabel(month)}
+                    </button>,
+                  ),
+                )}
+              </ul>
+            )}
+          </div>
+          <div>
+            <div className="text-[11px] font-semibold uppercase tracking-wide text-zinc-500">
+              Descontados nesta fatura · {brl(valorAbatido)}
+            </div>
+            {abatidos.length === 0 ? (
+              <div className="mt-1 text-xs text-zinc-400">Nenhum abatimento descontado neste mês.</div>
+            ) : (
+              <ul className="mt-1 divide-y divide-zinc-100 text-xs dark:divide-zinc-800">
+                {abatidos.map((a) =>
+                  linha(
+                    a,
+                    <button className={btnGhost} disabled={busy} onClick={() => onSet(a, null)}>
+                      Desfazer
+                    </button>,
+                  ),
+                )}
+              </ul>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

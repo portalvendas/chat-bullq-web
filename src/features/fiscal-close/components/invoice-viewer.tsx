@@ -274,8 +274,21 @@ function InvoiceBody({ d }: { d: FiscalInvoiceDetail }) {
         {c && (
           <div className="mt-4 grid grid-cols-2 gap-3 rounded-lg bg-zinc-50 p-3 sm:grid-cols-4 dark:bg-zinc-800/50">
             <Field label="Venda do pedido">{brl(c.venda)}</Field>
-            <Field label={c.notasDoPedido.length > 1 ? `Custo (${c.notasDoPedido.length} notas)` : 'Custo (esta nota)'}>
+            <Field
+              label={
+                c.abatimentos > 0
+                  ? 'Custo (notas − abatimento)'
+                  : c.notasDoPedido.length > 1
+                    ? `Custo (${c.notasDoPedido.length} notas)`
+                    : 'Custo (esta nota)'
+              }
+            >
               {brl(c.custo)}
+              {c.abatimentos > 0 && (
+                <div className="text-[11px] text-emerald-600 dark:text-emerald-400">
+                  {brl(c.custoNotas)} − {brl(c.abatimentos)}
+                </div>
+              )}
             </Field>
             <Field label="Margem">{brl(c.margem)}</Field>
             <Field label="Margem %">
@@ -382,6 +395,21 @@ function InvoiceBody({ d }: { d: FiscalInvoiceDetail }) {
                 )}
               </div>
             ) : null}
+          </div>
+        )}
+        {c && c.ajustes.length > 0 && (
+          <div className="mt-2 rounded-lg bg-emerald-50 p-2.5 text-xs text-emerald-800 dark:bg-emerald-500/10 dark:text-emerald-300">
+            <b>Abatimentos da fábrica neste pedido:</b>
+            <ul className="mt-1 space-y-0.5">
+              {c.ajustes.map((a) => (
+                <li key={a.id}>
+                  {brl(a.valor)} — {a.motivo}{' '}
+                  <span className="opacity-70">
+                    ({a.abatidoMes ? `descontado na fatura de ${a.abatidoMes.split('-').reverse().join('/')}` : 'a descontar'})
+                  </span>
+                </li>
+              ))}
+            </ul>
           </div>
         )}
         {d.nota && <div className="mt-2 text-xs text-zinc-500">Sua nota: {d.nota}</div>}

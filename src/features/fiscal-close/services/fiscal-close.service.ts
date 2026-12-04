@@ -40,6 +40,20 @@ export interface Sugestao {
   motivos: string[];
 }
 
+/** Abatimento de custo concedido pela fábrica (reduz o custo do pedido). */
+export interface Ajuste {
+  id: string;
+  valor: number;
+  motivo: string;
+  /** Mês (AAAA-MM) da fatura em que a fábrica descontou; null = a descontar. */
+  abatidoMes: string | null;
+  criadoEm: string;
+}
+
+export interface AjusteComPedido extends Ajuste {
+  pedido: { id: string; numero: string | null; cliente: string | null; data: string | null };
+}
+
 export interface ItemFaltando {
   descricao: string | null;
   quantidade: number;
@@ -104,6 +118,10 @@ export interface MonthOrder {
   margemPct: number | null;
   notas: Array<{ id: string; numero: string | null; emissao: string | null; valor: number; outroMes: boolean }>;
   status: PedidoStatus;
+  /** Soma das notas antes dos abatimentos (custo = custoNotas − abatimentos). */
+  custoNotas: number | null;
+  abatimentos: number;
+  ajustes: Ajuste[];
   /** null = pedido sem nota. */
   faturamento: Faturamento | null;
   /** O que falta faturar, item a item (null = não deu para conferir item a item). */
@@ -158,6 +176,12 @@ export interface FiscalOverview {
     valorPedidosSemNota: number;
     notasMes: number;
     valorNotasMes: number;
+    /** Abatimentos descontados na fatura deste mês. */
+    valorAbatidoMes: number;
+    /** Notas emitidas no mês − abatimentos descontados nela. */
+    valorAPagarMes: number;
+    creditosPendentes: number;
+    valorCreditosPendentes: number;
     notasDePedidosAnteriores: number;
     valorNotasDePedidosAnteriores: number;
   };
@@ -169,6 +193,8 @@ export interface FiscalOverview {
   parciais: PartialOrder[];
   /** Dias sem nota nova para destacar um parcial como atrasado. */
   parcialAlertaDias: number;
+  /** Abatimentos descontados na fatura do mês e ainda a descontar (todos os meses). */
+  creditos: { abatidosNoMes: AjusteComPedido[]; pendentes: AjusteComPedido[] };
 }
 
 export interface UploadReport {
@@ -279,6 +305,9 @@ export interface FiscalInvoiceDetail extends Omit<FiscalInvoiceRow, 'pedido'> {
   conferencia: {
     venda: number;
     custo: number;
+    custoNotas: number;
+    abatimentos: number;
+    ajustes: Ajuste[];
     margem: number;
     margemPct: number | null;
     /** O nome escrito na nota confere com o cliente do pedido? null = sem dado. */
@@ -332,6 +361,17 @@ export const fiscalCloseService = {
   async invoice(invoiceId: string): Promise<FiscalInvoiceDetail> {
     const { data } = await api.get(`/fiscal-close/invoices/${invoiceId}`);
     return unwrap(data);
+  },
+  async addAdjustment(pedidoId: string, body: { valor: number; motivo: string; abatidoMes?: string | null }): Promise<Ajuste> {
+    const { data } = await api.post(`/fiscal-close/orders/${pedidoId}/adjustments`, body);
+    return unwrap(data);
+  },
+  async updateAdjustment(id: string, body: { valor?: number; motivo?: string; abatidoMes?: string | null }): Promise<Ajuste> {
+    const { data } = await api.patch(`/fiscal-close/adjustments/${id}`, body);
+    return unwrap(data);
+  },
+  async deleteAdjustment(id: string): Promise<void> {
+    await api.delete(`/fiscal-close/adjustments/${id}`);
   },
   async suggestions(invoiceId: string): Promise<Sugestao[]> {
     const { data } = await api.get(`/fiscal-close/invoices/${invoiceId}/suggestions`);
