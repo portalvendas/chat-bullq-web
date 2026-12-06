@@ -44,6 +44,7 @@ import {
   type UploadReport,
 } from '@/features/fiscal-close/services/fiscal-close.service';
 import { InvoiceViewer } from '@/features/fiscal-close/components/invoice-viewer';
+import { PeriodClose } from '@/features/fiscal-close/components/period-close';
 
 const brl = (v: number | null | undefined) =>
   (v ?? 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
@@ -62,7 +63,7 @@ const STATUS: Record<InvoiceStatus, { label: string; cls: string }> = {
   ignorada: { label: 'Ignorada', cls: 'bg-zinc-100 text-zinc-500 dark:bg-zinc-800 dark:text-zinc-400' },
 };
 
-type Tab = 'pedidos' | 'parciais' | 'validar' | 'semNota' | 'notas';
+type Tab = 'pedidos' | 'parciais' | 'validar' | 'semNota' | 'notas' | 'periodo';
 
 const PED_STATUS: Record<PedidoStatus, { label: string; cls: string }> = {
   com_nota: { label: 'Com nota', cls: 'bg-emerald-50 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-400' },
@@ -204,7 +205,10 @@ function Fechamento() {
     { key: 'validar', label: 'Notas a validar', n: t?.notasAValidar, warn: !!t?.notasAValidar },
     { key: 'semNota', label: `Sem nota ${data?.config.staleDays ?? 20}+ dias (todos os meses)`, n: t?.pedidosSemNota, warn: !!t?.pedidosSemNota },
     { key: 'notas', label: 'Fatura da fábrica (notas emitidas no mês)', n: t?.notasMes },
+    { key: 'periodo', label: data?.periodo?.status === 'CLOSED' ? 'Fechamento do mês · fechado' : 'Fechamento do mês' },
   ];
+  /** Mês fechado: números congelados e alterações travadas até reabrir. */
+  const locked = data?.periodo?.status === 'CLOSED';
   const pedidosFiltrados = (data?.pedidosDoMes ?? []).filter((p) => pedFilter === 'todos' || p.status === pedFilter);
 
   return (
@@ -300,14 +304,19 @@ function Fechamento() {
             }`}
           >
             <CalendarCheck className="h-4 w-4 shrink-0" />
-            <span>
+            <span className="flex-1">
               Fechamento de <b>{mesLabel(data.month)}</b> (pedidos criados no mês):{' '}
-              {data.fechamento.pronto
+              {locked
+                ? `fechado em ${dia(data.periodo.closedAt)} — números congelados e alterações travadas até reabrir para edição.`
+                : data.fechamento.pronto
                 ? 'pronto para fechar — todos os pedidos têm nota ou foram justificados.'
                 : data.fechamento.prazoPassou
                   ? `prazo de faturamento encerrado em ${dia(data.fechamento.prazo)} — ${t.semNotaMes + t.aguardando} pedido(s) sem nota${t.parciais ? ` e ${t.parciais} com faturamento parcial` : ''}.`
                   : `aguardando faturamento até ${dia(data.fechamento.prazo)} (fim do mês + ${data.config.staleDays} dias) · ${t.aguardando} pedido(s) dentro do prazo${t.parciais ? ` · ${t.parciais} com faturamento parcial` : ''}.`}
             </span>
+            <button className={btnGhost} onClick={() => setTab('periodo')}>
+              {locked ? 'Ver fechamento' : 'Fechar o mês'}
+            </button>
           </div>
         )}
 
@@ -410,6 +419,7 @@ function Fechamento() {
                   }}
                   onInvoicing={(p, value) => reviewOrder.mutate({ id: p.pedidoId, invoicingComplete: value })}
                   onAdjust={setAdjusting}
+                  locked={locked}
                 />
               </div>
             )}
@@ -459,6 +469,7 @@ function Fechamento() {
                 onView={setViewing}
               />
             )}
+            {tab === 'periodo' && <PeriodClose key={data.month} month={data.month} />}
             {tab === 'parciais' && (
               <PartialTable
                 rows={data.parciais}
@@ -964,6 +975,7 @@ function MonthOrdersTable({
   onNoInvoice,
   onInvoicing,
   onAdjust,
+  locked,
 }: {
   rows: MonthOrder[];
   month: string;
@@ -974,6 +986,8 @@ function MonthOrdersTable({
   onInvoicing: (p: MonthOrder, value: boolean | null) => void;
   /** Abre o diálogo de abatimento de custo do pedido. */
   onAdjust: (p: MonthOrder) => void;
+  /** Mês fechado: esconde as ações que alteram custo/pendências. */
+  locked?: boolean;
 }) {
   // Margem do total: só pedidos com faturamento completo (parcial fica de fora).
   const total = rows.reduce(
@@ -1094,7 +1108,7 @@ function MonthOrdersTable({
               </span>
               {p.observacao && <div className="mt-0.5 text-[11px] text-zinc-500">{p.observacao}</div>}
               {p.nota && <div className="mt-0.5 text-[11px] text-zinc-500">Sua nota: {p.nota}</div>}
-              {p.faturamento && (
+              {p.faturamento && !locked && (
                 <div className="mt-1 flex flex-wrap justify-end gap-1">
                   <button
                     className={btnGhost}
@@ -1131,7 +1145,7 @@ function MonthOrdersTable({
                   )}
                 </div>
               )}
-              {(p.status === 'aguardando' || p.status === 'sem_nota' || p.status === 'dispensado') && (
+              {!locked && (p.status === 'aguardando' || p.status === 'sem_nota' || p.status === 'dispensado') && (
                 <div className="mt-1 flex justify-end gap-1">
                   <button className={btnGhost} onClick={() => onNote(p)}>
                     Observação

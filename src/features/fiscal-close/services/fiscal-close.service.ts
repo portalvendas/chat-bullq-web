@@ -146,8 +146,66 @@ export interface OrderWithoutInvoice {
   nota: string | null;
 }
 
+/** Custos do mês informados no fechamento do período. */
+export interface PeriodCustos {
+  trafego: { meta: number; google: number; outros: number };
+  imposto: number;
+  vendedores: Array<{ vendedor: string; comissao: number; salario: number }>;
+  outros: Array<{ descricao: string; valor: number }>;
+  observacao: string | null;
+}
+
+export interface PeriodBase {
+  faturamento: number;
+  pedidos: number;
+  custoNotas: number;
+  abatimentos: number;
+}
+
+export interface PeriodResultado {
+  linhas: Array<{ key: string; label: string; valor: number; pct: number | null; tipo: 'receita' | 'custo' | 'subtotal' | 'resultado' }>;
+  totais: Record<'faturamento' | 'custoProdutos' | 'margemBruta' | 'trafego' | 'imposto' | 'vendedores' | 'outros' | 'resultado', number>;
+  indicadores: {
+    pedidos: number;
+    ticketMedio: number | null;
+    trafegoPorPedido: number | null;
+    roas: number | null;
+    margemBrutaPct: number | null;
+    resultadoPct: number | null;
+  };
+}
+
+export interface PeriodPendencias {
+  semNota: number;
+  aguardando: number;
+  parciais: number;
+  notasConferir: number;
+  dispensados: number;
+  valorSemCusto: number;
+}
+
+/** Fechamento do período (mês do pedido). CLOSED = números congelados e alterações travadas. */
+export interface FiscalPeriod {
+  month: string;
+  status: 'OPEN' | 'CLOSED';
+  custos: PeriodCustos;
+  salvo: boolean;
+  sugestaoVendedores: PeriodCustos['vendedores'];
+  base: PeriodBase;
+  pendencias: PeriodPendencias;
+  resultado: PeriodResultado;
+  snapshot: { base: PeriodBase; custos: PeriodCustos; resultado: PeriodResultado; pendencias: PeriodPendencias; fechadoEm: string } | null;
+  closedAt: string | null;
+  closedById: string | null;
+  reopenedAt: string | null;
+  /** Notas que chegaram para pedidos do mês depois do fechamento (fora da foto). */
+  notasDepois: number;
+}
+
 export interface FiscalOverview {
   month: string;
+  /** Fechamento do período deste mês: CLOSED = travado para alterações. */
+  periodo: { status: 'OPEN' | 'CLOSED'; closedAt: string | null };
   config: { startDate: string; staleDays: number };
   relinked: number;
   /** Prazo do fechamento do mês = fim do mês + N dias (tempo de fabricação). */
@@ -372,6 +430,22 @@ export const fiscalCloseService = {
   },
   async deleteAdjustment(id: string): Promise<void> {
     await api.delete(`/fiscal-close/adjustments/${id}`);
+  },
+  async period(month: string): Promise<FiscalPeriod> {
+    const { data } = await api.get('/fiscal-close/period', { params: { month } });
+    return unwrap(data);
+  },
+  async savePeriod(month: string, custos: PeriodCustos): Promise<FiscalPeriod> {
+    const { data } = await api.put('/fiscal-close/period', { month, custos });
+    return unwrap(data);
+  },
+  async closePeriod(month: string, custos: PeriodCustos, aceitarPendencias: boolean): Promise<FiscalPeriod> {
+    const { data } = await api.post('/fiscal-close/period/close', { month, custos, aceitarPendencias });
+    return unwrap(data);
+  },
+  async reopenPeriod(month: string): Promise<FiscalPeriod> {
+    const { data } = await api.post('/fiscal-close/period/reopen', { month });
+    return unwrap(data);
   },
   async suggestions(invoiceId: string): Promise<Sugestao[]> {
     const { data } = await api.get(`/fiscal-close/invoices/${invoiceId}/suggestions`);
