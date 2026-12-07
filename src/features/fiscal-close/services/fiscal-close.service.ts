@@ -169,8 +169,37 @@ export interface PeriodPagamentos {
     venda: number;
     comprovante: 'sem' | 'parcial' | 'confere' | 'excedente' | 'na';
     invalidos: number;
-    pagamentos: Array<{ forma: string; parcelas: number | null; valor: number; valorLido: boolean }>;
+    pagamentos: PagamentoLinha[];
   }>;
+}
+
+/** Por que a forma ficou "Não identificada": leitura falhou, não lida, IA não reconheceu, apagada na edição. */
+export type MotivoNaoIdentificada = 'falhou' | 'pendente' | 'ia' | 'manual';
+
+export interface PagamentoLinha {
+  receiptId: string;
+  forma: string;
+  parcelas: number | null;
+  valor: number;
+  valorLido: boolean;
+  motivo: MotivoNaoIdentificada | null;
+  observacao: string | null;
+  url: string;
+  fileName: string | null;
+}
+
+/** Taxas (%) válidas a partir do mês `desde` (AAAA-MM) até a próxima vigência. */
+export interface TaxaVigencia {
+  desde: string;
+  pix: number;
+  boleto: number;
+  credito: number[];
+}
+
+export interface FiscalConfig {
+  startDate: string;
+  staleDays: number;
+  taxas: TaxaVigencia[];
 }
 
 export interface PeriodBase {
@@ -221,6 +250,8 @@ export interface FiscalPeriod {
   pagamentos: PeriodPagamentos;
   /** Mês de onde vieram as taxas (quando este mês ainda não tinha as suas). */
   taxasHerdadasDe: string | null;
+  /** Vigência (Configurar) de onde vêm as taxas do mês aberto. */
+  taxasDesde: string | null;
   resultado: PeriodResultado;
   snapshot: { base: PeriodBase; custos: PeriodCustos; resultado: PeriodResultado; pendencias: PeriodPendencias; fechadoEm: string } | null;
   closedAt: string | null;
@@ -440,7 +471,16 @@ export const fiscalCloseService = {
     const { data } = await api.get('/fiscal-close/orders/search', { params: { q } });
     return unwrap(data) ?? [];
   },
-  async updateConfig(body: { startDate?: string; staleDays?: number }): Promise<{ startDate: string; staleDays: number }> {
+  async config(): Promise<FiscalConfig> {
+    const { data } = await api.get('/fiscal-close/config');
+    return unwrap(data);
+  },
+  async updateConfig(body: {
+    startDate?: string;
+    staleDays?: number;
+    taxas?: TaxaVigencia;
+    removerTaxasDesde?: string;
+  }): Promise<FiscalConfig> {
     const { data } = await api.put('/fiscal-close/config', body);
     return unwrap(data);
   },

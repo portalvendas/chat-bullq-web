@@ -45,6 +45,7 @@ import {
 } from '@/features/fiscal-close/services/fiscal-close.service';
 import { InvoiceViewer } from '@/features/fiscal-close/components/invoice-viewer';
 import { PeriodClose } from '@/features/fiscal-close/components/period-close';
+import { ConfigDialog } from '@/features/fiscal-close/components/config-dialog';
 
 const brl = (v: number | null | undefined) =>
   (v ?? 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
@@ -232,7 +233,7 @@ function Fechamento() {
               className="rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-sm dark:border-zinc-700 dark:bg-zinc-900"
             />
             <button
-              onClick={() => setCfgOpen((v) => !v)}
+              onClick={() => setCfgOpen(true)}
               className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-200 px-3 py-1.5 text-sm text-zinc-700 hover:bg-zinc-50 dark:border-zinc-700 dark:text-zinc-200 dark:hover:bg-zinc-800"
             >
               <Settings2 className="h-4 w-4" /> Configurar
@@ -240,16 +241,7 @@ function Fechamento() {
           </div>
         </div>
 
-        {cfgOpen && data && (
-          <ConfigPanel
-            startDate={data.config.startDate}
-            staleDays={data.config.staleDays}
-            onSaved={() => {
-              setCfgOpen(false);
-              refresh();
-            }}
-          />
-        )}
+        {cfgOpen && <ConfigDialog month={month} onClose={() => setCfgOpen(false)} />}
 
         {/* Upload */}
         <div
@@ -469,7 +461,7 @@ function Fechamento() {
                 onView={setViewing}
               />
             )}
-            {tab === 'periodo' && <PeriodClose key={data.month} month={data.month} />}
+            {tab === 'periodo' && <PeriodClose key={data.month} month={data.month} onConfigure={() => setCfgOpen(true)} />}
             {tab === 'parciais' && (
               <PartialTable
                 rows={data.parciais}
@@ -918,50 +910,6 @@ function LinkDialog({ invoice, onClose, onDone }: { invoice: FiscalInvoiceRow; o
           </button>
         )}
       </div>
-    </div>
-  );
-}
-
-function ConfigPanel({ startDate, staleDays, onSaved }: { startDate: string; staleDays: number; onSaved: () => void }) {
-  const [start, setStart] = useState(new Date(startDate).toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' }));
-  const [days, setDays] = useState(String(staleDays));
-  const save = useMutation({
-    mutationFn: () => fiscalCloseService.updateConfig({ startDate: start, staleDays: Number(days) }),
-    onSuccess: () => {
-      toast.success('Configuração salva');
-      onSaved();
-    },
-    onError: (e: any) => toast.error(e?.response?.data?.message || 'Falha ao salvar'),
-  });
-  return (
-    <div className="flex flex-wrap items-end gap-3 rounded-xl border border-zinc-200 bg-white p-4 dark:border-zinc-800 dark:bg-zinc-900">
-      <div>
-        <label className="block text-xs font-medium text-zinc-700 dark:text-zinc-300">Controlar pedidos a partir de</label>
-        <input
-          type="date"
-          value={start}
-          onChange={(e) => setStart(e.target.value)}
-          className="mt-1 rounded-md border border-zinc-200 bg-white px-2.5 py-1.5 text-sm dark:border-zinc-700 dark:bg-zinc-900"
-        />
-      </div>
-      <div>
-        <label className="block text-xs font-medium text-zinc-700 dark:text-zinc-300">Dias sem nota até alertar</label>
-        <input
-          type="number"
-          min={1}
-          max={365}
-          value={days}
-          onChange={(e) => setDays(e.target.value)}
-          className="mt-1 w-24 rounded-md border border-zinc-200 bg-white px-2.5 py-1.5 text-sm dark:border-zinc-700 dark:bg-zinc-900"
-        />
-      </div>
-      <button
-        onClick={() => save.mutate()}
-        disabled={save.isPending}
-        className="inline-flex items-center gap-2 rounded-md bg-primary px-3 py-1.5 text-sm font-medium text-white hover:opacity-90 disabled:opacity-50"
-      >
-        {save.isPending && <Loader2 className="h-4 w-4 animate-spin" />} Salvar
-      </button>
     </div>
   );
 }
