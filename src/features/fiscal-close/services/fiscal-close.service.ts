@@ -153,6 +153,24 @@ export interface PeriodCustos {
   vendedores: Array<{ vendedor: string; comissao: number; salario: number }>;
   outros: Array<{ descricao: string; valor: number }>;
   observacao: string | null;
+  /** Taxas (%) do período: Pix, boleto e crédito 1x…12x (credito[0] = 1x). */
+  taxas: { pix: number; boleto: number; credito: number[] };
+}
+
+/** Forma de pagamento identificada no comprovante: pix, boleto, credito_N, transferencia, dinheiro, outro, desconhecido. */
+export interface PeriodPagamentos {
+  porForma: Array<{ forma: string; valor: number; pedidos: number }>;
+  semComprovante: { pedidos: number; valor: number };
+  pedidos: Array<{
+    pedidoId: string;
+    pedido: string | null;
+    cliente: string | null;
+    data: string | null;
+    venda: number;
+    comprovante: 'sem' | 'parcial' | 'confere' | 'excedente' | 'na';
+    invalidos: number;
+    pagamentos: Array<{ forma: string; parcelas: number | null; valor: number; valorLido: boolean }>;
+  }>;
 }
 
 export interface PeriodBase {
@@ -160,11 +178,17 @@ export interface PeriodBase {
   pedidos: number;
   custoNotas: number;
   abatimentos: number;
+  /** Frete dos pedidos do mês (apurado no Tiny). */
+  frete?: number;
+  /** Pedidos com frete ainda não apurado (entram com frete 0). */
+  fretePendentes?: number;
+  /** Valor recebido por forma (comprovantes). */
+  porForma?: Record<string, number>;
 }
 
 export interface PeriodResultado {
   linhas: Array<{ key: string; label: string; valor: number; pct: number | null; tipo: 'receita' | 'custo' | 'subtotal' | 'resultado' }>;
-  totais: Record<'faturamento' | 'custoProdutos' | 'margemBruta' | 'trafego' | 'imposto' | 'vendedores' | 'outros' | 'resultado', number>;
+  totais: Record<'faturamento' | 'frete' | 'taxas' | 'custoProdutos' | 'margemBruta' | 'trafego' | 'imposto' | 'vendedores' | 'outros' | 'resultado', number>;
   indicadores: {
     pedidos: number;
     ticketMedio: number | null;
@@ -193,6 +217,10 @@ export interface FiscalPeriod {
   sugestaoVendedores: PeriodCustos['vendedores'];
   base: PeriodBase;
   pendencias: PeriodPendencias;
+  /** Comprovantes dos pedidos do mês: forma de pagamento, parcelas e valor. */
+  pagamentos: PeriodPagamentos;
+  /** Mês de onde vieram as taxas (quando este mês ainda não tinha as suas). */
+  taxasHerdadasDe: string | null;
   resultado: PeriodResultado;
   snapshot: { base: PeriodBase; custos: PeriodCustos; resultado: PeriodResultado; pendencias: PeriodPendencias; fechadoEm: string } | null;
   closedAt: string | null;
@@ -441,6 +469,11 @@ export const fiscalCloseService = {
   },
   async closePeriod(month: string, custos: PeriodCustos, aceitarPendencias: boolean): Promise<FiscalPeriod> {
     const { data } = await api.post('/fiscal-close/period/close', { month, custos, aceitarPendencias });
+    return unwrap(data);
+  },
+  /** Apura no Tiny o frete dos pedidos do mês (até 120 por vez). */
+  async refreshPeriodFreight(month: string): Promise<{ apuracao: { checked: number; failed: number }; periodo: FiscalPeriod }> {
+    const { data } = await api.post('/fiscal-close/period/refresh-freight', { month });
     return unwrap(data);
   },
   async reopenPeriod(month: string): Promise<FiscalPeriod> {

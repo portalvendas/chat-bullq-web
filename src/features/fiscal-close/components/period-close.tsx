@@ -39,11 +39,31 @@ function mesLabel(key: string): string {
   return `${nomes.at(m - 1) ?? key}/${y}`;
 }
 
+/** Rótulo da forma de pagamento (chave vinda do servidor). */
+export function formaLabel(key: string): string {
+  if (key === 'pix') return 'Pix';
+  if (key === 'boleto') return 'Boleto';
+  const m = /^credito_(\d+)$/.exec(key);
+  if (m) return m[1] === '1' ? 'Cartão de crédito à vista' : `Cartão de crédito ${m[1]}x`;
+  return ({ transferencia: 'Transferência', dinheiro: 'Dinheiro', outro: 'Outro' } as Record<string, string>)[key] ?? 'Não identificada';
+}
+
+/** Taxa (%) da forma no período. */
+function taxaDe(key: string, t: PeriodCustos['taxas'] | undefined): number {
+  if (!t) return 0;
+  if (key === 'pix') return t.pix;
+  if (key === 'boleto') return t.boleto;
+  const m = /^credito_(\d+)$/.exec(key);
+  return m ? (t.credito.at(Number(m[1]) - 1) ?? 0) : 0;
+}
+
 /** Mesma conta do servidor (period-result.util) — só para a prévia ao digitar. */
 function preview(base: PeriodBase, c: PeriodCustos): PeriodResultado {
   const fat = r2(base.faturamento);
+  const frete = r2(Math.max(0, base.frete ?? 0));
+  const taxasPg = r2(Object.entries(base.porForma ?? {}).reduce((s, [k, v]) => s + (v * taxaDe(k, c.taxas)) / 100, 0));
   const custoProdutos = r2(Math.max(0, base.custoNotas - base.abatimentos));
-  const margemBruta = r2(fat - custoProdutos);
+  const margemBruta = r2(fat - frete - taxasPg - custoProdutos);
   const trafego = r2(c.trafego.meta + c.trafego.google + c.trafego.outros);
   const vendedores = r2(c.vendedores.reduce((s, v) => s + v.comissao + v.salario, 0));
   const outros = r2(c.outros.reduce((s, o) => s + o.valor, 0));
@@ -52,6 +72,8 @@ function preview(base: PeriodBase, c: PeriodCustos): PeriodResultado {
   return {
     linhas: [
       { key: 'faturamento', label: 'Faturamento (venda dos pedidos)', valor: fat, pct: fat > 0 ? 100 : null, tipo: 'receita' },
+      { key: 'frete', label: 'Frete dos pedidos', valor: -frete, pct: p(frete), tipo: 'custo' },
+      { key: 'taxas', label: 'Taxas de cartão / Pix / boleto', valor: -taxasPg, pct: p(taxasPg), tipo: 'custo' },
       { key: 'custo', label: 'Custo dos produtos (notas − abatimentos)', valor: -custoProdutos, pct: p(custoProdutos), tipo: 'custo' },
       { key: 'margem', label: 'Margem bruta', valor: margemBruta, pct: p(margemBruta), tipo: 'subtotal' },
       { key: 'trafego', label: 'Tráfego pago', valor: -trafego, pct: p(trafego), tipo: 'custo' },
@@ -60,7 +82,7 @@ function preview(base: PeriodBase, c: PeriodCustos): PeriodResultado {
       { key: 'outros', label: 'Outros custos', valor: -outros, pct: p(outros), tipo: 'custo' },
       { key: 'resultado', label: 'Resultado do mês', valor: resultado, pct: p(resultado), tipo: 'resultado' },
     ],
-    totais: { faturamento: fat, custoProdutos, margemBruta, trafego, imposto: c.imposto, vendedores, outros, resultado },
+    totais: { faturamento: fat, frete, taxas: taxasPg, custoProdutos, margemBruta, trafego, imposto: c.imposto, vendedores, outros, resultado },
     indicadores: {
       pedidos: base.pedidos,
       ticketMedio: base.pedidos > 0 ? r2(fat / base.pedidos) : null,
@@ -119,6 +141,39 @@ function MoneyInput({
   );
 }
 
+/** Campo de % (aceita "3,49"). */
+function PercentInput({ value, onChange, disabled, ariaLabel }: { value: number; onChange: (v: number) => void; disabled?: boolean; ariaLabel: string }) {
+  const [txt, setTxt] = useState(value ? String(value).replace('.', ',') : '');
+  const [focus, setFocus] = useState(false);
+  useEffect(() => {
+    if (!focus) setTxt(value ? String(value).replace('.', ',') : '');
+  }, [value, focus]);
+  const n = txt.trim() ? Number(txt.trim().replace(',', '.')) : 0;
+  const ok = Number.isFinite(n) && n >= 0 && n <= 30;
+  return (
+    <div className="relative">
+      <input
+        aria-label={ariaLabel}
+        inputMode="decimal"
+        disabled={disabled}
+        value={txt}
+        placeholder="0"
+        onFocus={() => setFocus(true)}
+        onBlur={() => setFocus(false)}
+        onChange={(e) => {
+          setTxt(e.target.value);
+          const v = e.target.value.trim() ? Number(e.target.value.trim().replace(',', '.')) : 0;
+          if (Number.isFinite(v) && v >= 0 && v <= 30) onChange(Math.round(v * 1000) / 1000);
+        }}
+        className={`w-full rounded-md border bg-white py-1 pl-2 pr-6 text-right text-sm tabular-nums disabled:bg-zinc-50 disabled:text-zinc-500 dark:bg-zinc-900 dark:disabled:bg-zinc-800 ${
+          ok ? 'border-zinc-200 dark:border-zinc-700' : 'border-red-400'
+        }`}
+      />
+      <span className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-xs text-zinc-400">%</span>
+    </div>
+  );
+}
+
 const btnGhost =
   'inline-flex items-center gap-1 rounded-md border border-zinc-200 px-2 py-1 text-xs font-medium text-zinc-700 hover:bg-zinc-50 disabled:opacity-50 dark:border-zinc-700 dark:text-zinc-200 dark:hover:bg-zinc-800';
 
@@ -131,7 +186,12 @@ export function PeriodClose({ month }: { month: string }) {
   const [custos, setCustos] = useState<PeriodCustos | null>(null);
   const [dirty, setDirty] = useState(false);
 
-  const formFrom = (p: FiscalPeriod) => structuredClone(p.status === 'CLOSED' && p.snapshot ? p.snapshot.custos : p.custos);
+  const formFrom = (p: FiscalPeriod): PeriodCustos => {
+    const c = structuredClone(p.status === 'CLOSED' && p.snapshot ? p.snapshot.custos : p.custos);
+    // Fotos de antes das taxas não têm o campo.
+    c.taxas ??= { pix: 0, boleto: 0, credito: Array.from({ length: 12 }, () => 0) };
+    return c;
+  };
   // Carrega o formulário do servidor — mas NUNCA por cima do que está sendo
   // digitado (um refetch ao voltar para a aba apagaria valores não salvos).
   useEffect(() => {
@@ -163,6 +223,17 @@ export function PeriodClose({ month }: { month: string }) {
     mutationFn: (aceitar: boolean) => fiscalCloseService.closePeriod(month, custos!, aceitar),
     onSuccess: (p) => after(p, `${mesLabel(month)} fechado — alterações travadas`),
     onError: (e: any) => toast.error(e?.response?.data?.message || 'Falha ao fechar o mês'),
+  });
+  const freight = useMutation({
+    mutationFn: () => fiscalCloseService.refreshPeriodFreight(month),
+    onSuccess: (r) => {
+      // Só a base muda: mantém o que está sendo digitado no formulário.
+      qc.setQueryData(['fiscal-close', 'period', month], r.periodo);
+      toast.success(
+        `Frete apurado em ${r.apuracao.checked} pedido(s)` + (r.apuracao.failed ? ` · ${r.apuracao.failed} com falha (tente de novo)` : ''),
+      );
+    },
+    onError: (e: any) => toast.error(e?.response?.data?.message || 'Falha ao apurar o frete no Tiny'),
   });
   const reopen = useMutation({
     mutationFn: () => fiscalCloseService.reopenPeriod(month),
@@ -271,6 +342,28 @@ export function PeriodClose({ month }: { month: string }) {
       <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,420px)]">
         {/* Custos */}
         <div className="space-y-4">
+          <Box
+            title="Frete dos pedidos (apurado no Tiny)"
+            total={base?.frete ?? 0}
+            action={
+              !closed && (base?.fretePendentes ?? 0) > 0 ? (
+                <button className={btnGhost} disabled={freight.isPending} onClick={() => freight.mutate()} title="Lê no Tiny o frete dos pedidos ainda não apurados (até 120 por vez)">
+                  {freight.isPending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />} Apurar fretes
+                </button>
+              ) : null
+            }
+          >
+            <p className="text-xs text-zinc-500">
+              Soma do frete de cada pedido do mês, descontada do faturamento no resultado. Vem automático do Tiny, não precisa digitar.
+            </p>
+            {(base?.fretePendentes ?? 0) > 0 && (
+              <p className="mt-1 text-xs text-amber-600">
+                {base!.fretePendentes} pedido(s) ainda sem frete apurado — entram com frete zero.{' '}
+                {closed ? 'Reabra o mês para apurar.' : 'Clique em “Apurar fretes” (repita até zerar).'}
+              </p>
+            )}
+          </Box>
+
           <Box title="Tráfego pago investido" total={trafTotal}>
             <div className="grid gap-2 sm:grid-cols-3">
               <Field label="Meta Ads">
@@ -290,6 +383,38 @@ export function PeriodClose({ month }: { month: string }) {
               <MoneyInput ariaLabel="Imposto apurado" disabled={closed} value={custos.imposto} onChange={(v) => upd((c) => void (c.imposto = v))} />
             </div>
             <p className="mt-1 text-[11px] text-zinc-400">Valor apurado pela contabilidade para o mês.</p>
+          </Box>
+
+          <Box title="Taxas de cartão, Pix e boleto do período" total={res.totais.taxas}>
+            {data.taxasHerdadasDe && !closed && (
+              <p className="mb-2 text-[11px] text-sky-700 dark:text-sky-300">
+                Taxas copiadas de {mesLabel(data.taxasHerdadasDe)}. Confira e salve se mudaram neste mês.
+              </p>
+            )}
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+              <Field label="Pix">
+                <PercentInput ariaLabel="Taxa Pix" disabled={closed} value={custos.taxas.pix} onChange={(v) => upd((c) => void (c.taxas.pix = v))} />
+              </Field>
+              <Field label="Boleto">
+                <PercentInput ariaLabel="Taxa boleto" disabled={closed} value={custos.taxas.boleto} onChange={(v) => upd((c) => void (c.taxas.boleto = v))} />
+              </Field>
+            </div>
+            <div className="mt-2 text-[11px] font-medium text-zinc-500">Cartão de crédito (taxa por número de parcelas)</div>
+            <div className="mt-1 grid grid-cols-3 gap-2 sm:grid-cols-6">
+              {custos.taxas.credito.map((t, i) => (
+                <Field key={i} label={i === 0 ? 'À vista' : `${i + 1}x`}>
+                  <PercentInput
+                    ariaLabel={`Taxa crédito ${i + 1}x`}
+                    disabled={closed}
+                    value={t}
+                    onChange={(v) => upd((c) => void (c.taxas.credito[i] = v))}
+                  />
+                </Field>
+              ))}
+            </div>
+            <p className="mt-1 text-[11px] text-zinc-400">
+              A taxa incide sobre o valor de cada comprovante anexado no pedido, conforme a forma e as parcelas identificadas.
+            </p>
           </Box>
 
           <Box
@@ -466,11 +591,161 @@ export function PeriodClose({ month }: { month: string }) {
           </div>
           <p className="mt-3 text-[11px] text-zinc-400">
             Faturamento = venda de todos os pedidos de venda direta criados no mês. Custo = notas da fábrica vinculadas a eles (qualquer data de
-            emissão) menos os abatimentos.
+            emissão) menos os abatimentos. Frete = frete de cada pedido apurado no Tiny (repassado à transportadora).
           </p>
         </div>
       </div>
+
+      <Pagamentos data={data} taxas={custos.taxas} />
     </div>
+  );
+}
+
+const COMP_LABEL: Record<string, { label: string; cls: string }> = {
+  sem: { label: 'Sem comprovante', cls: 'bg-red-50 text-red-700 dark:bg-red-500/10 dark:text-red-400' },
+  parcial: { label: 'Parcial', cls: 'bg-amber-50 text-amber-700 dark:bg-amber-500/10 dark:text-amber-400' },
+  confere: { label: 'Comprovante OK', cls: 'bg-emerald-50 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-400' },
+  excedente: { label: 'Excedente', cls: 'bg-sky-50 text-sky-700 dark:bg-sky-500/10 dark:text-sky-400' },
+  na: { label: '—', cls: 'text-zinc-400' },
+};
+
+/** Pagamentos do mês: por forma (com a taxa do período) e pedido a pedido. */
+function Pagamentos({ data, taxas }: { data: FiscalPeriod; taxas: PeriodCustos['taxas'] }) {
+  const [ver, setVer] = useState(false);
+  const [filtro, setFiltro] = useState<'todos' | 'sem' | 'cartao' | 'pix'>('todos');
+  const pg = data.pagamentos;
+  const totalValor = pg.porForma.reduce((s, f) => s + f.valor, 0);
+  const totalTaxa = pg.porForma.reduce((s, f) => s + (f.valor * taxaDe(f.forma, taxas)) / 100, 0);
+  const pedidos = pg.pedidos.filter((p) =>
+    filtro === 'todos'
+      ? true
+      : filtro === 'sem'
+        ? p.comprovante === 'sem'
+        : filtro === 'pix'
+          ? p.pagamentos.some((x) => x.forma === 'pix')
+          : p.pagamentos.some((x) => x.forma.startsWith('credito_')),
+  );
+  return (
+    <section className="rounded-xl border border-zinc-200 bg-white p-4 dark:border-zinc-800 dark:bg-zinc-900">
+      <div className="mb-2 flex flex-wrap items-baseline justify-between gap-2">
+        <h3 className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">Pagamentos do mês (comprovantes dos pedidos)</h3>
+        <span className="text-xs text-zinc-500">
+          {pg.semComprovante.pedidos > 0
+            ? `${pg.semComprovante.pedidos} pedido(s) sem comprovante · ${brl(pg.semComprovante.valor)} — sem taxa calculada`
+            : 'Todos os pedidos com comprovante'}
+        </span>
+      </div>
+      <div className="overflow-x-auto">
+        <table className="w-full min-w-[560px] text-sm">
+          <thead className="text-left text-[10px] uppercase tracking-wide text-zinc-400">
+            <tr>
+              <th className="py-1 pr-2 font-medium">Forma de pagamento</th>
+              <th className="px-2 py-1 text-right font-medium">Pedidos</th>
+              <th className="px-2 py-1 text-right font-medium">Valor recebido</th>
+              <th className="px-2 py-1 text-right font-medium">Taxa</th>
+              <th className="py-1 pl-2 text-right font-medium">Custo da taxa</th>
+            </tr>
+          </thead>
+          <tbody>
+            {pg.porForma.length === 0 && (
+              <tr>
+                <td colSpan={5} className="py-3 text-xs text-zinc-400">
+                  Nenhum comprovante anexado nos pedidos deste mês.
+                </td>
+              </tr>
+            )}
+            {pg.porForma.map((f) => {
+              const t = taxaDe(f.forma, taxas);
+              return (
+                <tr key={f.forma} className="border-t border-zinc-100 dark:border-zinc-800">
+                  <td className="py-1.5 pr-2">{formaLabel(f.forma)}</td>
+                  <td className="px-2 py-1.5 text-right tabular-nums">{f.pedidos}</td>
+                  <td className="px-2 py-1.5 text-right tabular-nums">{brl(f.valor)}</td>
+                  <td className="px-2 py-1.5 text-right tabular-nums text-zinc-500">{t ? `${t.toLocaleString('pt-BR')}%` : '—'}</td>
+                  <td className="py-1.5 pl-2 text-right tabular-nums">{t ? brl((f.valor * t) / 100) : '—'}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+          {pg.porForma.length > 0 && (
+            <tfoot>
+              <tr className="border-t-2 border-zinc-200 font-semibold dark:border-zinc-700">
+                <td className="py-1.5 pr-2">Total</td>
+                <td />
+                <td className="px-2 py-1.5 text-right tabular-nums">{brl(totalValor)}</td>
+                <td className="px-2 py-1.5 text-right tabular-nums text-zinc-500">
+                  {totalValor > 0 ? `${(Math.round((totalTaxa / totalValor) * 1000) / 10).toLocaleString('pt-BR')}%` : '—'}
+                </td>
+                <td className="py-1.5 pl-2 text-right tabular-nums">{brl(r2(totalTaxa))}</td>
+              </tr>
+            </tfoot>
+          )}
+        </table>
+      </div>
+
+      <button className={`${btnGhost} mt-3`} onClick={() => setVer((v) => !v)}>
+        {ver ? 'Esconder pedidos' : `Ver pedido a pedido (${pg.pedidos.length})`}
+      </button>
+      {ver && (
+        <div className="mt-2">
+          <div className="mb-2 flex flex-wrap gap-1.5">
+            {(['todos', 'sem', 'cartao', 'pix'] as const).map((k) => (
+              <button
+                key={k}
+                onClick={() => setFiltro(k)}
+                className={`rounded-full px-2.5 py-0.5 text-xs font-medium ${
+                  filtro === k ? 'bg-primary text-primary-foreground' : 'bg-zinc-100 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300'
+                }`}
+              >
+                {k === 'todos' ? 'Todos' : k === 'sem' ? 'Sem comprovante' : k === 'cartao' ? 'Cartão' : 'Pix'}
+              </button>
+            ))}
+          </div>
+          <div className="max-h-[480px] overflow-auto rounded-md border border-zinc-100 dark:border-zinc-800">
+            <table className="w-full min-w-[760px] text-sm">
+              <thead className="sticky top-0 bg-white text-left text-[10px] uppercase tracking-wide text-zinc-400 dark:bg-zinc-900">
+                <tr>
+                  <th className="px-3 py-1.5 font-medium">Pedido</th>
+                  <th className="px-2 py-1.5 font-medium">Cliente</th>
+                  <th className="px-2 py-1.5 text-right font-medium">Venda</th>
+                  <th className="px-2 py-1.5 font-medium">Comprovante</th>
+                  <th className="px-2 py-1.5 font-medium">Forma de pagamento</th>
+                  <th className="px-3 py-1.5 text-right font-medium">Taxa</th>
+                </tr>
+              </thead>
+              <tbody>
+                {pedidos.map((p) => {
+                  const taxa = p.pagamentos.reduce((s, x) => s + (x.valor * taxaDe(x.forma, taxas)) / 100, 0);
+                  const c = COMP_LABEL[p.comprovante] ?? COMP_LABEL.na;
+                  return (
+                    <tr key={p.pedidoId} className="border-t border-zinc-100 align-top dark:border-zinc-800">
+                      <td className="px-3 py-1.5 font-medium">#{p.pedido}</td>
+                      <td className="px-2 py-1.5">{p.cliente ?? '—'}</td>
+                      <td className="px-2 py-1.5 text-right tabular-nums">{brl(p.venda)}</td>
+                      <td className="px-2 py-1.5">
+                        <span className={`rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${c.cls}`}>{c.label}</span>
+                        {p.invalidos > 0 && <div className="mt-0.5 text-[10px] text-red-600">{p.invalidos} arquivo(s) não é comprovante</div>}
+                      </td>
+                      <td className="px-2 py-1.5 text-xs">
+                        {p.pagamentos.length === 0
+                          ? '—'
+                          : p.pagamentos.map((x, i) => (
+                              <div key={i}>
+                                {formaLabel(x.forma)} · {brl(x.valor)}
+                                {!x.valorLido && <span className="text-zinc-400"> (valor do pedido)</span>}
+                              </div>
+                            ))}
+                      </td>
+                      <td className="px-3 py-1.5 text-right tabular-nums">{taxa ? brl(r2(taxa)) : '—'}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+    </section>
   );
 }
 
