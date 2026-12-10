@@ -68,7 +68,7 @@ function hrefFor(data?: Record<string, any>): string {
   if (data.conversationId) {
     return `/inbox?conversationId=${data.conversationId}`;
   }
-  if (data.kind === 'lead_no_contact' || data.kind === 'card_no_contact') {
+  if (data.kind === 'lead_no_contact' || data.kind === 'card_no_contact' || data.kind === 'lead_first_contact_failed') {
     // Sem conversa: abre o funil JÁ com o card aberto (deep link ?card=).
     if (!data.pipelineId) return '/pipelines';
     return data.cardId
