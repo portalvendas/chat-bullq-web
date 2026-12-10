@@ -63,7 +63,8 @@ export function TemplateEditor({
   const [name, setName] = useState(template?.name ?? '');
   const [category, setCategory] = useState(template?.category ?? 'MARKETING');
   const [language, setLanguage] = useState(template?.language ?? 'pt_BR');
-  const [status, setStatus] = useState(template?.status ?? 'APPROVED');
+  // Status vem da Meta (envio para aprovação + sincronização); o editor só mostra.
+  const status = template?.status ?? 'DRAFT';
   const [waba, setWaba] = useState(template?.waba ?? '');
   const [header, setHeader] = useState(init.header);
   const [hasHeader, setHasHeader] = useState(!!init.header);
@@ -103,7 +104,6 @@ export function TemplateEditor({
         bodyText: body.trim(),
         category,
         language,
-        status,
         waba: waba.trim() || null,
         components: buildComponents(),
       };
@@ -150,14 +150,26 @@ export function TemplateEditor({
           </div>
 
           <div className="mb-3 flex items-center gap-2">
-            <span className="inline-block rounded bg-emerald-100 px-2 py-0.5 text-[11px] font-medium text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300">
+            <span
+              className={`inline-block rounded px-2 py-0.5 text-[11px] font-medium ${
+                status === 'APPROVED'
+                  ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300'
+                  : status === 'PENDING'
+                    ? 'bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300'
+                    : status === 'REJECTED'
+                      ? 'bg-red-100 text-red-700 dark:bg-red-900/40 dark:text-red-300'
+                      : 'bg-zinc-100 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300'
+              }`}
+            >
               {status === 'APPROVED'
                 ? 'Aprovado'
                 : status === 'PENDING'
-                  ? 'Pendente'
+                  ? 'Em análise na Meta'
                   : status === 'REJECTED'
                     ? 'Rejeitado'
-                    : status}
+                    : status === 'DRAFT'
+                      ? 'Não enviado à Meta'
+                      : status}
             </span>
             <select
               value={category}

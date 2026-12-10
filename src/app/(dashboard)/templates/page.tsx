@@ -29,8 +29,9 @@ function StatusBadge({ status }: { status: string }) {
   };
   const label: Record<string, string> = {
     APPROVED: 'Aprovado',
-    PENDING: 'Pendente',
+    PENDING: 'Em análise',
     REJECTED: 'Rejeitado',
+    DRAFT: 'Não enviado à Meta',
   };
   return (
     <span
