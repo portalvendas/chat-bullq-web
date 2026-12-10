@@ -324,9 +324,11 @@ function Fechamento() {
               }`}
             />
             <Kpi
-              label="Margem (venda × custo NF)"
+              label="Margem dos pedidos com nota"
               value={t.margemPct != null ? `${t.margemPct.toLocaleString('pt-BR')}%` : '—'}
-              hint={`Venda ${brl(t.vendaComNota)} · custo ${brl(t.custo)}`}
+              hint={`${t.pedidosComNota} pedido(s) com nota completa · venda ${brl(t.vendaComNota)} · custo ${brl(t.custo)}${
+                t.vendaMes - t.vendaComNota > 0.005 ? ` · ${brl(t.vendaMes - t.vendaComNota)} fora (sem nota, aguardando ou parcial)` : ''
+              }`}
               strong
             />
             <Kpi
