@@ -873,7 +873,10 @@ export function ConversationList({
       : rt?.ad
         ? '📢 Respondeu ao anúncio · '
         : '';
-    return prefix + storyPrefix + (last.content?.text || `[${last.type}]`);
+    const raw = (last as any)?.metadata?.rawPayload;
+    const botao = raw?.button?.text ?? raw?.interactive?.button_reply?.title ?? raw?.interactive?.list_reply?.title;
+    const texto = last.content?.text && last.content.text !== '[button]' ? last.content.text : null;
+    return prefix + storyPrefix + (botao || texto || `[${last.type}]`);
   };
 
   const formatTime = (date: string | null) => {

@@ -1309,6 +1309,8 @@ export function ChatPanel({
                             <MediaLocation message={msg} isOutbound={isOutbound} />
                           ) : msg.type === 'TEMPLATE' ? (
                             <TemplateMessage content={msg.content} isOutbound={isOutbound} />
+                          ) : buttonReplyText(msg) ? (
+                            <ButtonReply text={buttonReplyText(msg)!} />
                           ) : (
                             <p className="text-sm italic opacity-70">[{msg.type}]</p>
                           )}
@@ -1609,5 +1611,30 @@ function QuickRepliesPanel({
         )}
       </div>
     </aside>
+  );
+}
+
+/**
+ * Resposta por BOTÃO (WhatsApp Oficial): toque num botão de modelo
+ * ({type:'button', button:{text}}) ou de mensagem interativa (button_reply /
+ * list_reply). Mensagens antigas ficaram gravadas como INTERACTIVE com
+ * "[button]" — o texto real está no payload cru.
+ * Ex.: metadata.rawPayload.button.text = 'Já Comprei' → 'Já Comprei'
+ */
+function buttonReplyText(msg: { type?: string; content?: any; metadata?: any }): string | null {
+  const raw = (msg as any)?.metadata?.rawPayload ?? {};
+  const fromRaw = raw?.button?.text ?? raw?.interactive?.button_reply?.title ?? raw?.interactive?.list_reply?.title;
+  if (typeof fromRaw === 'string' && fromRaw.trim()) return fromRaw.trim();
+  if (msg.type !== 'INTERACTIVE') return null;
+  const t = msg.content?.text;
+  return typeof t === 'string' && t.trim() && !/^\[(button|interactive message|interactive)\]$/i.test(t.trim()) ? t.trim() : null;
+}
+
+function ButtonReply({ text }: { text: string }) {
+  return (
+    <div className="flex items-center gap-1.5 text-sm">
+      <span className="rounded bg-primary/10 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-primary">botão</span>
+      <span>{text}</span>
+    </div>
   );
 }
