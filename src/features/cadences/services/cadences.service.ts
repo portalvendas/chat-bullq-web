@@ -56,7 +56,25 @@ export type CadenceTrigger =
   | 'MANUAL'
   | 'TAG_ADDED'
   | 'STAGE_ENTERED'
-  | 'INACTIVITY';
+  | 'INACTIVITY'
+  | 'PROPOSAL';
+
+/** Filtros do gatilho "Orçamento lançado no CRM". */
+export interface ProposalTriggerConfig {
+  minDays: number;
+  maxDays: number;
+  noReplyDays: number;
+  excludePedido: boolean;
+  minValue: number | null;
+  pipelineId: string | null;
+  stageId: string | null;
+}
+
+export interface ProposalPreview {
+  total: number;
+  clientes: number;
+  amostra: Array<{ orcamento: string | null; cliente: string | null; valor: number | null; data: string }>;
+}
 export type RunWindow = 'ALWAYS' | 'BUSINESS_HOURS' | 'OUTSIDE_HOURS';
 
 export interface Cadence {
@@ -66,6 +84,7 @@ export interface Cadence {
   active: boolean;
   triggerType: CadenceTrigger;
   triggerValue: string | null;
+  triggerConfig?: Partial<ProposalTriggerConfig>;
   stopOnReply: boolean;
   businessHoursOnly: boolean;
   runWindow: RunWindow;
@@ -82,6 +101,7 @@ export interface CadenceInput {
   active?: boolean;
   triggerType?: CadenceTrigger;
   triggerValue?: string | null;
+  triggerConfig?: ProposalTriggerConfig | Record<string, never>;
   stopOnReply?: boolean;
   businessHoursOnly?: boolean;
   runWindow?: RunWindow;
@@ -104,6 +124,10 @@ function unwrap<T>(data: any): T {
 }
 
 export const cadencesService = {
+  async proposalPreview(triggerConfig: ProposalTriggerConfig, cadenceId?: string | null): Promise<ProposalPreview> {
+    const { data } = await api.post('/cadences/proposal-preview', { triggerConfig, cadenceId: cadenceId ?? null });
+    return (data?.data ?? data) as ProposalPreview;
+  },
   async list(): Promise<Cadence[]> {
     const { data } = await api.get('/cadences');
     return unwrap<Cadence[]>(data) ?? [];

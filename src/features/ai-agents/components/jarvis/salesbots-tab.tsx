@@ -17,6 +17,7 @@ import {
   followupGraph,
 } from '@/features/cadences/graph-utils';
 import { SalesbotCanvas } from '@/features/cadences/components/salesbot-canvas';
+import { DEFAULT_PROPOSAL_TRIGGER, ProposalTriggerPanel } from '@/features/cadences/components/proposal-trigger-panel';
 import { pipelinesService } from '@/features/pipelines/services/pipelines.service';
 import { channelsService } from '@/features/channels/services/channels.service';
 
@@ -250,7 +251,9 @@ export function JarvisSalesbotsTab() {
                       ? 'gatilho: entrar em etapa do funil'
                       : c.triggerType === 'INACTIVITY'
                         ? `gatilho: inativo há ${c.triggerValue ?? '?'} dia(s)`
-                        : 'início manual'}{' '}
+                        : c.triggerType === 'PROPOSAL'
+                          ? `gatilho: orçamento lançado há ${c.triggerConfig?.minDays ?? 2}–${c.triggerConfig?.maxDays ?? 30} dias`
+                          : 'início manual'}{' '}
                   · {nodeCount(c)} nó(s) ·{' '}
                   {c.stopOnReply ? 'para na resposta' : 'não para'} ·{' '}
                   {c._count?.runs ?? 0} execuções
@@ -317,6 +320,10 @@ function SalesbotEditor({
     bot?.triggerType ?? 'MANUAL',
   );
   const [triggerValue, setTriggerValue] = useState(bot?.triggerValue ?? '');
+  const [proposalCfg, setProposalCfg] = useState(() => ({
+    ...DEFAULT_PROPOSAL_TRIGGER,
+    ...(bot?.triggerType === 'PROPOSAL' ? bot.triggerConfig ?? {} : {}),
+  }));
   const [stopOnReply, setStopOnReply] = useState(bot?.stopOnReply ?? true);
   const [businessHoursOnly, setBusinessHoursOnly] = useState(
     bot?.businessHoursOnly ?? false,
@@ -353,7 +360,8 @@ function SalesbotEditor({
         name: name.trim(),
         triggerType,
         triggerValue:
-          triggerType === 'MANUAL' ? null : triggerValue.trim() || null,
+          triggerType === 'MANUAL' || triggerType === 'PROPOSAL' ? null : triggerValue.trim() || null,
+        triggerConfig: triggerType === 'PROPOSAL' ? proposalCfg : {},
         stopOnReply,
         businessHoursOnly,
         runWindow,
@@ -369,7 +377,7 @@ function SalesbotEditor({
       toast.success(bot ? 'Salesbot atualizado' : 'Salesbot criado');
       onSaved();
     },
-    onError: () => toast.error('Erro ao salvar'),
+    onError: (e: any) => toast.error(e?.response?.data?.message ?? 'Erro ao salvar'),
   });
 
   // Vincula automaticamente os nós de mensagem aos templates aprovados
@@ -407,6 +415,7 @@ function SalesbotEditor({
           <option value="TAG_ADDED">Ao aplicar tag</option>
           <option value="STAGE_ENTERED">Ao entrar em etapa do funil</option>
           <option value="INACTIVITY">Por inatividade (sem resposta)</option>
+          <option value="PROPOSAL">Orçamento lançado no CRM</option>
         </select>
         {triggerType === 'TAG_ADDED' && (
           <input
@@ -547,6 +556,10 @@ function SalesbotEditor({
           </button>
         </div>
       </div>
+
+      {triggerType === 'PROPOSAL' && (
+        <ProposalTriggerPanel value={proposalCfg} onChange={setProposalCfg} cadenceId={bot?.id ?? null} pipelines={pipelines} />
+      )}
 
       {/* Canvas */}
       <div className="flex-1 overflow-hidden">
