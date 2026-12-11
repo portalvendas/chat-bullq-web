@@ -87,7 +87,7 @@ export function ProposalTriggerPanel({
         </label>
         <label className="flex items-center gap-1.5">
           <input type="checkbox" checked={value.excludePedido} onChange={(e) => set({ excludePedido: e.target.checked })} />
-          excluir quem fechou pedido depois
+          excluir quem já tem pedido (qualquer data)
         </label>
         <label className="flex items-center gap-1.5">
           funil
